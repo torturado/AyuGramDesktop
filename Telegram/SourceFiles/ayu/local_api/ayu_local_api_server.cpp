@@ -20,10 +20,15 @@
 #include <QtNetwork/QTcpSocket>
 
 #include "core/application.h"
+#include "apiwrap.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
 #include "data/data_document.h"
 #include "data/data_file_origin.h"
 #include "data/data_media_types.h"
+#include "data/data_peer.h"
 #include "data/data_session.h"
+#include "data/data_user.h"
 #include "history/history_item.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"

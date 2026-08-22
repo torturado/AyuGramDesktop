@@ -22,7 +22,7 @@ std::unique_ptr<AyuLocalApiServer> Server;
 
 void init() {
 	const auto &settings = AyuSettings::getInstance();
-	if (!settings.localApiEnabled) {
+	if (!settings.localApiEnabled()) {
 		return;
 	}
 
@@ -30,13 +30,13 @@ void init() {
 		Server = std::make_unique<AyuLocalApiServer>();
 	}
 
-	const auto ok = Server->start(settings.localApiPort, settings.localApiKey);
+	const auto ok = Server->start(settings.localApiPort(), settings.localApiKey());
 	if (ok) {
 		LOG((u"AyuLocalApi: listening on 127.0.0.1:%1"_q
-			.arg(settings.localApiPort)));
+			.arg(settings.localApiPort())));
 	} else {
 		LOG((u"AyuLocalApi: failed to listen on 127.0.0.1:%1"_q
-			.arg(settings.localApiPort)));
+			.arg(settings.localApiPort())));
 	}
 }
 
