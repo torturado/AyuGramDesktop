@@ -4,7 +4,17 @@
 
 [ English  |   [Русский](README-RU.md) ]
 
-This repository includes **caching and download APIs** exposed locally for automation (e.g. scripts, bots, integrations). Configure and use them via the in-app settings and `tdata/ayu_settings.json` (e.g. `localApiEnabled`, `localApiPort`, `localApiKey`).
+## Local download API
+
+This fork listens on `127.0.0.1:8080` by default. Edit `localApiEnabled`, `localApiPort` and `localApiKey` in `tdata/ayu_settings.json` while AyuGram is closed. With an empty key, local scripts can connect using `127.0.0.1` or `localhost` and the configured port. Requests with `Origin` or `Sec-Fetch-Site` headers are rejected in this mode. With a key, send it in `X-API-Key` on every request.
+
+- `GET /health` checks the listener. The other endpoints require an unlocked client.
+- `POST /load-messages` fetches a message using JSON fields `peer`, `msg` and optional `session` (Telegram user ID, defaulting to the active account).
+- `POST /download` takes the same fields plus an absolute `path` and returns an `id`. It reuses cached messages, so preloading is optional. Choose a new destination. Conflicting files or active transfers return HTTP 409.
+- `GET /progress?id=…` returns `ready` and `total` in bytes. Successful downloads report `completed: true` and retain the legacy `state: "unknown"`.
+- `POST /cancel` takes a JSON `id`. Repeated cancellation succeeds. Completed downloads return HTTP 409.
+
+The client retains up to 1,024 download IDs in memory and evicts old inactive entries first.
 
 ## Features
 

@@ -6,582 +6,168 @@
 // Copyright @Radolyn, 2025
 #include "ayu/local_api/ayu_local_api_server.h"
 
-#include <algorithm>
-#include <memory>
-
-#include <QtCore/QDir>
-#include <QtCore/QFileInfo>
 #include <QtCore/QJsonDocument>
-#include <QtCore/QJsonObject>
-#include <QtCore/QJsonParseError>
-#include <QtCore/QUrlQuery>
 #include <QtCore/QTimer>
-#include <QtNetwork/QHostAddress>
+#include <QtCore/QUrlQuery>
 #include <QtNetwork/QTcpSocket>
 
-#include "core/application.h"
-#include "apiwrap.h"
-#include "data/data_channel.h"
-#include "data/data_chat.h"
-#include "data/data_document.h"
-#include "data/data_file_origin.h"
-#include "data/data_media_types.h"
-#include "data/data_peer.h"
-#include "data/data_session.h"
-#include "data/data_user.h"
-#include "history/history_item.h"
-#include "main/main_account.h"
-#include "main/main_domain.h"
-#include "main/main_session.h"
-
-#include "logs.h"
-
+namespace AyuLocalApi {
 namespace {
 
-[[nodiscard]] Main::Session *ResolveSessionByUserId(qint64 userId) {
-	if (!Core::App().someSessionExists()) {
-		return nullptr;
+constexpr auto kMaxHeaders = 16 * 1024;
+constexpr auto kMaxBody = 64 * 1024;
+constexpr auto kMaxConnections = 64;
+constexpr auto kTimeout = 30000;
+
+[[nodiscard]] QByteArray Reason(int code) {
+	switch (code) {
+	case 200: return "OK";
+	case 400: return "Bad Request";
+	case 401: return "Unauthorized";
+	case 403: return "Forbidden";
+	case 404: return "Not Found";
+	case 409: return "Conflict";
+	case 413: return "Content Too Large";
+	case 503: return "Service Unavailable";
+	default: return "Internal Server Error";
 	}
-	if (userId == 0) {
-		return &Core::App().domain().active().session();
-	}
-	for (const auto &[index, account] : Core::App().domain().accounts()) {
-		if (const auto session = account->maybeSession()) {
-			if (session->userId().bare == userId) {
-				return session;
-			}
-		}
-	}
-	return nullptr;
 }
 
-[[nodiscard]] PeerData *PeerFromNumericId(
-		Main::Session *session,
-		qint64 numericPeer) {
-	if (!session || numericPeer == 0) {
-		return nullptr;
-	}
-
-	// Preserve peer type hints from common conventions:
-	// - positive: user id
-	// - negative: chat id
-	// - -100xxxxxxxxxx: channel id (Telethon/Bot API style)
-	if (numericPeer > 0) {
-		return session->data().userLoaded(UserId(BareId(numericPeer)));
-	}
-
-	const auto absValue = qAbs(numericPeer);
-	if (absValue >= 1000000000000LL) {
-		const auto bare = absValue - 1000000000000LL;
-		return session->data().channelLoaded(ChannelId(BareId(bare)));
-	}
-	return session->data().chatLoaded(ChatId(BareId(absValue)));
+[[nodiscard]] bool LocalHost(QByteArray host, quint16 port) {
+	host = host.toLower();
+	const auto suffix = ':' + QByteArray::number(port);
+	return host == "127.0.0.1" + suffix
+		|| host == "localhost" + suffix
+		|| (port == 80 && (host == "127.0.0.1" || host == "localhost"));
 }
 
 } // namespace
 
-AyuLocalApiServer::AyuLocalApiServer(QObject *parent)
-: QObject(parent) {
-	connect(&_server, &QTcpServer::newConnection, this, [=] {
-		onNewConnection();
-	});
-}
-
-bool AyuLocalApiServer::start(int port, const QString &apiKey) {
-	_apiKey = apiKey;
-	if (_server.isListening()) {
-		return true;
-	}
-	if (port <= 0 || port > 65535) {
-		return false;
-	}
-	return _server.listen(QHostAddress::LocalHost, quint16(port));
-}
-
-void AyuLocalApiServer::stop() {
-	for (auto i = _connections.begin(); i != _connections.end(); ++i) {
-		if (i.key()) {
-			i.key()->disconnectFromHost();
-		}
-	}
-	_connections.clear();
-	_downloads.clear();
-	_server.close();
-}
-
-void AyuLocalApiServer::onNewConnection() {
-	while (_server.hasPendingConnections()) {
-		auto socket = _server.nextPendingConnection();
-		if (!socket) {
-			continue;
-		}
-		_connections.insert(socket, ConnectionState());
-		connect(socket, &QTcpSocket::readyRead, this, [=] {
-			onReadyRead(socket);
-		});
-		connect(socket, &QTcpSocket::disconnected, this, [=] {
-			onDisconnected(socket);
-		});
-	}
-}
-
-void AyuLocalApiServer::onReadyRead(QTcpSocket *socket) {
-	if (!socket) {
-		return;
-	}
-	const auto it = _connections.find(socket);
-	if (it == _connections.end()) {
-		return;
-	}
-	auto &state = it.value();
-	state.buffer.append(socket->readAll());
-
-	ParsedRequest parsed;
-	if (!tryParseRequest(socket, state, parsed)) {
-		return;
-	}
-
-	dispatch(socket, parsed);
-}
-
-void AyuLocalApiServer::onDisconnected(QTcpSocket *socket) {
-	_connections.remove(socket);
-	if (socket) {
-		socket->deleteLater();
-	}
-}
-
-bool AyuLocalApiServer::tryParseRequest(
-		QTcpSocket *socket,
-		ConnectionState &state,
-		ParsedRequest &out) {
-	Q_UNUSED(socket);
-	const auto headerEnd = state.buffer.indexOf("\r\n\r\n");
-	if (headerEnd < 0) {
-		return false;
-	}
-	const auto headerBytes = state.buffer.left(headerEnd);
-	const auto headerLines = headerBytes.split('\n');
-	if (headerLines.isEmpty()) {
-		return false;
-	}
-
-	const auto requestLine = QByteArray(headerLines[0]).trimmed();
-	const auto parts = requestLine.split(' ');
-	if (parts.size() < 2) {
-		return false;
-	}
-	out.method = QString::fromLatin1(parts[0]).trimmed().toUpper();
-	const auto rawTarget = parts[1].trimmed();
-	// Construct a full URL for parsing.
-	const auto fullUrl = QByteArray("http://local") + rawTarget;
-	out.url = QUrl::fromEncoded(fullUrl);
-
-	out.headers.clear();
-	state.contentLength = 0;
-	for (int i = 1; i < headerLines.size(); ++i) {
-		const auto line = QByteArray(headerLines[i]).trimmed();
-		if (line.isEmpty()) {
-			continue;
-		}
-		const auto colon = line.indexOf(':');
-		if (colon <= 0) {
-			continue;
-		}
-		const auto name = QString::fromLatin1(line.left(colon)).trimmed();
-		const auto value = QString::fromLatin1(line.mid(colon + 1)).trimmed();
-		out.headers.insert(name.toLower(), value);
-		if (name.compare("Content-Length", Qt::CaseInsensitive) == 0) {
-			state.contentLength = value.toInt();
-		}
-	}
-
-	const auto bodyStart = headerEnd + 4;
-	if (state.contentLength < 0) {
-		state.contentLength = 0;
-	}
-	if (state.buffer.size() < bodyStart + state.contentLength) {
-		return false;
-	}
-	out.body = state.buffer.mid(bodyStart, state.contentLength);
-
-	// Consume this request from the buffer. We close connection anyway.
-	state.buffer = state.buffer.mid(bodyStart + state.contentLength);
-	return true;
-}
-
-void AyuLocalApiServer::dispatch(QTcpSocket *socket, const ParsedRequest &request) {
-	if (!socket) {
-		return;
-	}
-	if (!checkApiKey(request.headers)) {
-		replyError(socket, 401, "unauthorized");
-		return;
-	}
-
-	const auto path = request.url.path();
-	if (request.method == "GET" && path == "/health") {
-		handleHealth(socket);
-		return;
-	}
-	if (request.method == "POST" && path == "/load-messages") {
-		handleLoadMessages(socket, request);
-		return;
-	}
-	if (request.method == "POST" && path == "/download") {
-		handleDownload(socket, request);
-		return;
-	}
-	if (request.method == "GET" && path == "/progress") {
-		handleProgress(socket, request);
-		return;
-	}
-
-	replyError(socket, 404, "not_found");
-}
-
-void AyuLocalApiServer::handleHealth(QTcpSocket *socket) {
-	QJsonObject obj;
-	obj["ok"] = true;
-	obj["listen"] = "127.0.0.1";
-	obj["api"] = "AyuLocalApi";
-	replyJson(socket, 200, obj);
-}
-
-void AyuLocalApiServer::handleLoadMessages(QTcpSocket *socket, const ParsedRequest &request) {
-	QJsonParseError err;
-	const auto doc = QJsonDocument::fromJson(request.body, &err);
-	if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-		replyError(socket, 400, "bad_json");
-		return;
-	}
-	const auto obj = doc.object();
-	const auto sessionUserId = jsonInt64(obj, "session", 0);
-	const auto peerNumeric = jsonInt64(obj, "peer", 0);
-	const auto msgId = jsonInt64(obj, "msg", 0);
-	if (!peerNumeric || !msgId) {
-		replyError(socket, 400, "missing_peer_or_msg");
-		return;
-	}
-
-	auto session = ResolveSessionByUserId(sessionUserId);
-	if (!session) {
-		replyError(socket, 400, "session_not_found");
-		return;
-	}
-
-	auto socketPtr = QPointer<QTcpSocket>(socket);
-	auto attempts = std::make_shared<int>(0);
-	auto timer = new QTimer(this);
-	timer->setInterval(50);
-	timer->setSingleShot(false);
-
-	// Trigger dialogs load, in case the peer is not loaded yet.
-	session->api().requestDialogs();
-	session->api().requestMoreDialogsIfNeeded();
-
-	connect(timer, &QTimer::timeout, this, [=] {
-		if (!socketPtr) {
-			timer->deleteLater();
-			return;
-		}
-		(*attempts)++;
-		const auto peer = PeerFromNumericId(session, peerNumeric);
-		if (!peer) {
-			if (*attempts >= 200) { // ~10s
-				timer->stop();
-				timer->deleteLater();
-				replyError(socketPtr, 404, "peer_not_loaded");
-			}
-			return;
-		}
-
-		timer->stop();
-		timer->deleteLater();
-
-		// Request message load into cache.
-		session->api().requestMessageData(peer, MsgId(msgId), [=] {
-			if (!socketPtr) {
-				return;
-			}
-			const auto item = session->data().message(peer->id, MsgId(msgId));
-			QJsonObject out;
-			out["success"] = (item != nullptr);
-			out["peer"] = QString::number(peerNumeric);
-			out["msg"] = QString::number(msgId);
-			replyJson(socketPtr, (item ? 200 : 404), out);
-		});
-	});
-
-	timer->start();
-}
-
-void AyuLocalApiServer::handleDownload(QTcpSocket *socket, const ParsedRequest &request) {
-	QJsonParseError err;
-	const auto doc = QJsonDocument::fromJson(request.body, &err);
-	if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-		replyError(socket, 400, "bad_json");
-		return;
-	}
-	const auto obj = doc.object();
-	const auto sessionUserId = jsonInt64(obj, "session", 0);
-	const auto peerNumeric = jsonInt64(obj, "peer", 0);
-	const auto msgId = jsonInt64(obj, "msg", 0);
-	const auto rawPath = jsonString(obj, "path");
-	const auto path = normalizePath(rawPath);
-	if (!peerNumeric || !msgId || path.isEmpty()) {
-		replyError(socket, 400, "missing_fields");
-		return;
-	}
-
-	auto session = ResolveSessionByUserId(sessionUserId);
-	if (!session) {
-		replyError(socket, 400, "session_not_found");
-		return;
-	}
-
-	// Ensure destination directory exists.
-	const auto fi = QFileInfo(path);
-	if (!fi.absoluteDir().exists()) {
-		QDir().mkpath(fi.absolutePath());
-	}
-
-	auto socketPtr = QPointer<QTcpSocket>(socket);
-	auto attempts = std::make_shared<int>(0);
-	auto timer = new QTimer(this);
-	timer->setInterval(50);
-	timer->setSingleShot(false);
-
-	session->api().requestDialogs();
-	session->api().requestMoreDialogsIfNeeded();
-
-	connect(timer, &QTimer::timeout, this, [=] {
-		if (!socketPtr) {
-			timer->deleteLater();
-			return;
-		}
-		(*attempts)++;
-		const auto peer = PeerFromNumericId(session, peerNumeric);
-		if (!peer) {
-			if (*attempts >= 200) { // ~10s
-				timer->stop();
-				timer->deleteLater();
-				replyError(socketPtr, 404, "peer_not_loaded");
-			}
-			return;
-		}
-		timer->stop();
-		timer->deleteLater();
-
-		// Ensure message is loaded.
-		session->api().requestMessageData(peer, MsgId(msgId), [=] {
-			if (!socketPtr) {
-				return;
-			}
-			const auto item = session->data().message(peer->id, MsgId(msgId));
-			if (!item) {
-				replyError(socketPtr, 404, "message_not_loaded");
-				return;
-			}
-			const auto media = item->media();
-			if (!media) {
-				replyError(socketPtr, 400, "no_media");
-				return;
-			}
-			const auto document = media->document();
-			if (!document) {
-				replyError(socketPtr, 400, "no_document");
-				return;
-			}
-
-			const auto requestId = _nextDownloadId++;
-			DownloadState st;
-			st.id = requestId;
-			st.sessionUserId = sessionUserId;
-			st.peer = peerNumeric;
-			st.msg = msgId;
-			st.path = path;
-			st.documentId = document->id;
-			st.total = document->size;
-			st.created.start();
-			_downloads.insert(requestId, st);
-
-			// Start download.
-			document->save(Data::FileOrigin(item->fullId()), path, LoadFromCloudOrLocal, false);
-
-			QJsonObject out;
-			out["id"] = requestId;
-			replyJson(socketPtr, 200, out);
-		});
-	});
-
-	timer->start();
-}
-
-void AyuLocalApiServer::handleProgress(QTcpSocket *socket, const ParsedRequest &request) {
-	const auto q = QUrlQuery(request.url);
-	const auto id = q.queryItemValue("id").toInt();
-	if (id <= 0) {
-		replyError(socket, 400, "missing_id");
-		return;
-	}
-	if (!_downloads.contains(id)) {
-		replyError(socket, 404, "unknown_id");
-		return;
-	}
-	auto st = _downloads.value(id);
-
-	auto session = ResolveSessionByUserId(st.sessionUserId);
-	if (!session) {
-		replyError(socket, 400, "session_not_found");
-		return;
-	}
-
-	qint64 fileSize = 0;
-	if (!st.path.isEmpty()) {
-		const auto fi = QFileInfo(st.path);
-		if (fi.exists()) {
-			fileSize = fi.size();
-		}
-	}
-
-	const auto document = session->data().document(DocumentId(st.documentId));
-
-	qint64 ready = fileSize;
-	qint64 total = 0;
-	QString state = "unknown";
-
-	if (document) {
-		ready = std::max<qint64>(ready, document->loadOffset());
-		total = document->size;
-		if (document->loading()) {
-			state = "downloading";
-		} else if (document->status == FileDownloadFailed) {
-			state = "failed";
-		} else if (fileSize > 0 && (total <= 0 || fileSize >= total)) {
-			// Historically the old API returned "unknown" after completion.
-			state = "unknown";
-			ready = (total > 0) ? total : ready;
-		} else {
-			state = "unknown";
-		}
-	} else {
-		// No document pointer available, fall back to file stats.
-		state = (fileSize > 0) ? "unknown" : "unknown";
-		ready = fileSize;
-		total = st.total;
-	}
-
-	st.ready = ready;
-	st.total = total;
-	st.state = state;
-	_downloads.insert(id, st);
-
-	QJsonObject out;
-	out["state"] = state;
-	out["ready"] = double(ready);
-	out["total"] = double(total);
-	replyJson(socket, 200, out);
-}
-
-void AyuLocalApiServer::replyJson(QTcpSocket *socket, int code, const QJsonObject &obj) {
-	const auto json = QJsonDocument(obj).toJson(QJsonDocument::Compact);
-	replyJson(socket, code, json);
-}
-
-void AyuLocalApiServer::replyJson(QTcpSocket *socket, int code, const QByteArray &json) {
-	if (!socket) {
-		return;
-	}
-	QByteArray status = "200 OK";
-	switch (code) {
-	case 200: status = "200 OK"; break;
-	case 400: status = "400 Bad Request"; break;
-	case 401: status = "401 Unauthorized"; break;
-	case 404: status = "404 Not Found"; break;
-	case 500: status = "500 Internal Server Error"; break;
-	default: status = QByteArray::number(code) + " OK"; break;
-	}
-	QByteArray reply;
-	reply.reserve(256 + json.size());
-	reply += "HTTP/1.1 ";
-	reply += status;
-	reply += "\r\n";
-	reply += "Content-Type: application/json\r\n";
-	reply += "Connection: close\r\n";
-	reply += "Content-Length: ";
-	reply += QByteArray::number(json.size());
-	reply += "\r\n\r\n";
-	reply += json;
-	socket->write(reply);
-	socket->flush();
+void Reply(QTcpSocket *socket, int code, const QJsonObject &body) {
+	const auto json = QJsonDocument(body).toJson(QJsonDocument::Compact);
+	socket->write("HTTP/1.1 " + QByteArray::number(code) + ' ' + Reason(code)
+		+ "\r\nContent-Type: application/json\r\nConnection: close"
+		+ "\r\nContent-Length: " + QByteArray::number(json.size())
+		+ "\r\n\r\n" + json);
 	socket->disconnectFromHost();
 }
 
-void AyuLocalApiServer::replyError(QTcpSocket *socket, int code, const QString &error) {
-	QJsonObject obj;
-	obj["error"] = error;
-	replyJson(socket, code, obj);
+void Error(QTcpSocket *socket, int code, const QString &error) {
+	Reply(socket, code, { { "error", error } });
 }
 
-bool AyuLocalApiServer::checkApiKey(const QHash<QString, QString> &headers) const {
+Server::Server(Handler handler)
+: _handler(std::move(handler)) {
+	connect(this, &QTcpServer::newConnection, this, &Server::acceptConnections);
+}
+
+bool Server::start(int port, const QString &apiKey) {
+	_apiKey = apiKey;
+	return port > 0
+		&& port <= 65535
+		&& listen(QHostAddress::LocalHost, quint16(port));
+}
+
+void Server::acceptConnections() {
+	while (const auto socket = nextPendingConnection()) {
+		connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+		if (children().size() > kMaxConnections) {
+			socket->abort();
+			continue;
+		}
+		socket->setReadBufferSize(kMaxHeaders + kMaxBody);
+		QTimer::singleShot(kTimeout, socket, &QTcpSocket::abort);
+		connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
+			readRequest(socket);
+		});
+	}
+}
+
+void Server::readRequest(QTcpSocket *socket) {
+	const auto data = socket->peek(socket->bytesAvailable());
+	const auto end = data.indexOf("\r\n\r\n");
+	if (end < 0 || end + 4 > kMaxHeaders) {
+		if (data.size() >= kMaxHeaders) {
+			Error(socket, 413, "headers_too_large");
+		}
+		return;
+	}
+
+	const auto lines = data.left(end).split('\n');
+	const auto parts = lines.front().trimmed().split(' ');
+	if (parts.size() != 3
+		|| !parts[1].startsWith('/')
+		|| (parts[2] != "HTTP/1.1" && parts[2] != "HTTP/1.0")) {
+		Error(socket, 400, "bad_request");
+		return;
+	}
+	const auto url = QUrl::fromEncoded(parts[1], QUrl::StrictMode);
+	if (!url.isValid() || !url.authority().isEmpty() || url.hasFragment()) {
+		Error(socket, 400, "bad_target");
+		return;
+	}
+
+	auto headers = QHash<QByteArray, QByteArray>();
+	for (auto i = 1; i < lines.size(); ++i) {
+		const auto &line = lines[i];
+		const auto colon = line.indexOf(':');
+		const auto name = line.left(colon).toLower();
+		if (colon <= 0
+			|| name != name.trimmed()
+			|| headers.contains(name)
+			|| name == "transfer-encoding") {
+			Error(socket, 400, "bad_headers");
+			return;
+		}
+		headers.insert(name, line.mid(colon + 1).trimmed());
+	}
+
 	if (_apiKey.isEmpty()) {
-		return true;
+		if (!LocalHost(headers.value("host"), serverPort())
+			|| headers.contains("origin")
+			|| headers.contains("sec-fetch-site")) {
+			Error(socket, 403, "local_clients_only");
+			return;
+		}
+	} else if (QString::fromLatin1(headers.value("x-api-key")) != _apiKey) {
+		Error(socket, 401, "unauthorized");
+		return;
 	}
-	const auto provided = headerValue(headers, "x-api-key");
-	return (provided == _apiKey);
+
+	const auto length = headers.value("content-length", "0");
+	auto ok = false;
+	const auto size = length.toInt(&ok);
+	if (!ok || length.startsWith('+') || length.startsWith('-')) {
+		Error(socket, 400, "bad_content_length");
+		return;
+	} else if (size > kMaxBody) {
+		Error(socket, 413, "body_too_large");
+		return;
+	} else if (data.size() < end + 4 + size) {
+		return;
+	}
+	disconnect(socket, &QTcpSocket::readyRead, this, nullptr);
+	const auto path = url.path();
+	if (parts[0] == "GET" && path == "/health") {
+		Reply(socket, 200, {
+			{ "ok", true },
+			{ "listen", "127.0.0.1" },
+			{ "api", "AyuLocalApi" },
+		});
+	} else if (parts[0] == "GET" && path == "/progress") {
+		const auto query = QUrlQuery(url);
+		_handler(socket, path, { { "id", query.queryItemValue("id") } });
+	} else if (parts[0] == "POST"
+		&& (path == "/load-messages" || path == "/download" || path == "/cancel")) {
+		const auto json = QJsonDocument::fromJson(data.mid(end + 4, size));
+		if (!json.isObject()) {
+			Error(socket, 400, "bad_json");
+			return;
+		}
+		_handler(socket, path, json.object());
+	} else {
+		Error(socket, 404, "not_found");
+	}
 }
 
-QString AyuLocalApiServer::headerValue(
-		const QHash<QString, QString> &headers,
-		const QString &name) const {
-	const auto it = headers.find(name.toLower());
-	return (it != headers.end()) ? it.value() : QString();
-}
-
-qint64 AyuLocalApiServer::jsonInt64(
-		const QJsonObject &obj,
-		const char *key,
-		qint64 def) {
-	const auto v = obj.value(QLatin1String(key));
-	if (v.isDouble()) {
-		return qint64(v.toDouble(def));
-	}
-	if (v.isString()) {
-		bool ok = false;
-		const auto n = v.toString().toLongLong(&ok);
-		return ok ? n : def;
-	}
-	return def;
-}
-
-QString AyuLocalApiServer::jsonString(const QJsonObject &obj, const char *key) {
-	const auto v = obj.value(QLatin1String(key));
-	return v.isString() ? v.toString() : QString();
-}
-
-qint64 AyuLocalApiServer::normalizePeerId(qint64 peer) {
-	if (peer == 0) {
-		return 0;
-	}
-	if (peer > 0) {
-		return peer;
-	}
-	const auto absValue = qAbs(peer);
-	// Telethon / Bot API style channel id: -1001234567890
-	if (absValue >= 1000000000000LL) {
-		return absValue - 1000000000000LL;
-	}
-	return absValue;
-}
-
-QString AyuLocalApiServer::normalizePath(const QString &path) {
-	if (path.trimmed().isEmpty()) {
-		return QString();
-	}
-	QFileInfo fi(path);
-	if (!fi.isAbsolute()) {
-		return QString();
-	}
-	return QDir::toNativeSeparators(fi.absoluteFilePath());
-}
+} // namespace AyuLocalApi

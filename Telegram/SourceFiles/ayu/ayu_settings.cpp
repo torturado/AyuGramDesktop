@@ -22,6 +22,7 @@
 #include "tray.h"
 
 #include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include <QtCore/QSaveFile>
 #include <QtWidgets/QApplication>
 
@@ -433,8 +434,11 @@ void AyuSettings::load() {
 		try {
 			from_json(p, settings);
 		} catch (...) {
+			settings._localApiEnabled = false;
 			LOG(("AyuGramSettings: failed to parse settings file"));
 		}
+	} else if (QFileInfo::exists(SettingsPath())) {
+		settings._localApiEnabled = false;
 	}
 
 	if (cGhost()) {
@@ -1362,7 +1366,8 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._adaptiveCoverColor = ValueOr(j, "adaptiveCoverColor", defaults._adaptiveCoverColor.current());
 	s._improveLinkPreviews = ValueOr(j, "improveLinkPreviews", defaults._improveLinkPreviews.current());
 	s._crashReporting = ValueOr(j, "crashReporting", defaults._crashReporting.current());
-	s._localApiEnabled = ValueOr(j, "localApiEnabled", defaults._localApiEnabled.current());
+	s._localApiEnabled = (!j.contains("localApiKey") || j["localApiKey"].is_string())
+		&& (!j.contains("localApiEnabled") || ValueOr(j, "localApiEnabled", false));
 	s._localApiPort = ValueOr(j, "localApiPort", defaults._localApiPort.current());
 	s._localApiKey = ValueOr(j, "localApiKey", defaults._localApiKey.current());
 	s._reduceNetworkActivity = ValueOr(j, "reduceNetworkActivity", defaults._reduceNetworkActivity.current());
