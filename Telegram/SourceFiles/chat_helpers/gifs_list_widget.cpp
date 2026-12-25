@@ -8,40 +8,40 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/gifs_list_widget.h"
 
 #include "api/api_toggling_media.h" // Api::ToggleSavedGif
-#include "base/const_string.h"
 #include "base/qt/qt_key_modifiers.h"
+#include "base/const_string.h"
+#include "boxes/stickers_box.h"
 #include "chat_helpers/stickers_list_footer.h"
-#include "data/data_photo.h"
-#include "data/data_document.h"
+#include "core/click_handler_types.h"
 #include "data/stickers/data_custom_emoji.h"
+#include "data/stickers/data_stickers.h"
+#include "data/data_document.h"
+#include "data/data_document_media.h"
+#include "data/data_file_origin.h"
+#include "data/data_photo.h"
+#include "data/data_photo_media.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
-#include "data/data_file_origin.h"
-#include "data/data_photo_media.h"
-#include "data/data_document_media.h"
-#include "data/stickers/data_stickers.h"
-#include "menu/menu_send.h" // SendMenu::FillSendMenu
-#include "mtproto/mtproto_config.h"
-#include "core/click_handler_types.h"
-#include "ui/controls/tabbed_search.h"
-#include "ui/layers/generic_box.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/fields/input_field.h"
-#include "ui/widgets/popup_menu.h"
-#include "ui/effects/ripple_animation.h"
-#include "ui/image/image.h"
-#include "ui/painter.h"
-#include "boxes/send_gif_with_caption_box.h"
-#include "boxes/stickers_box.h"
+#include "history/view/history_view_cursor_state.h"
 #include "inline_bots/inline_bot_result.h"
-#include "storage/localstorage.h"
 #include "lang/lang_keys.h"
 #include "layout/layout_position.h"
-#include "mainwindow.h"
 #include "main/main_session.h"
-#include "window/window_session_controller.h"
-#include "history/view/history_view_cursor_state.h"
+#include "mainwindow.h"
+#include "menu/menu_send.h" // SendMenu::FillSendMenu
+#include "mtproto/mtproto_config.h"
+#include "storage/localstorage.h"
 #include "storage/storage_account.h" // Account::writeSavedGifs
+#include "ui/controls/tabbed_search.h"
+#include "ui/effects/ripple_animation.h"
+#include "ui/image/image.h"
+#include "ui/layers/generic_box.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/painter.h"
+#include "window/window_session_controller.h"
+
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h"
 
@@ -49,8 +49,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
-#include "ui/boxes/confirm_box.h"
 #include "boxes/abstract_box.h"
+#include "ui/boxes/confirm_box.h"
 
 
 namespace ChatHelpers {
@@ -86,7 +86,7 @@ void AddGifAction(
 			Data::FileOriginSavedGifs(),
 			!saved);
 
-		auto &data = document->owner();
+		const auto &data = document->owner();
 		if (saved) {
 			data.stickers().savedGifsRef().remove(index);
 			document->session().local().writeSavedGifs();
@@ -114,11 +114,14 @@ GifsListWidget::GifsListWidget(
 	descriptor.show,
 	descriptor.paused)
 , _show(std::move(descriptor.show))
+, _requireConfirmation(descriptor.requireConfirmation)
+, _chooseBeforeLoad(descriptor.chooseBeforeLoad)
 , _api(&session().mtp())
 , _section(Section::Gifs)
 , _updateInlineItems([=] { updateInlineItems(); })
 , _mosaic(st::emojiPanWidth - st::inlineResultsLeft)
 , _previewTimer([=] { showPreview(); }) {
+	setInlineQueryPeer(descriptor.inlineQueryPeer);
 	setMouseTracking(true);
 	setAttribute(Qt::WA_OpaquePaintEvent);
 
@@ -133,7 +136,11 @@ GifsListWidget::GifsListWidget(
 
 	session().data().stickers().savedGifsUpdated(
 	) | rpl::on_next([=] {
-		refreshSavedGifs();
+		if (underMouse()) {
+			_refreshDelayed = true;
+		} else {
+			refreshSavedGifs();
+		}
 	}, lifetime());
 
 	session().downloaderTaskFinished(
@@ -319,6 +326,14 @@ void GifsListWidget::inlineResultsDone(const MTPmessages_BotResults &result) {
 		}
 		auto added = 0;
 		for (const auto &res : v) {
+			const auto widget = res.match([](const auto &data) {
+				return (data.vsend_message().type()
+					== mtpc_botInlineMessageWidget);
+			});
+			if (widget) {
+				// GIF selection needs a media rect that widget rows lack.
+				continue;
+			}
 			auto result = InlineBots::Result::Create(
 				&session(),
 				queryId,
@@ -420,21 +435,12 @@ base::unique_qptr<Ui::PopupMenu> GifsListWidget::fillContextMenu(
 		icons);
 
 	if (!isInlineResult && _inlineQueryPeer) {
-		auto done = crl::guard(this, [=](
-				Api::SendOptions options,
-				TextWithTags text) {
-			selectInlineResult(selected, options, true, std::move(text));
-		});
-		const auto show = _show;
-		const auto peer = _inlineQueryPeer;
-		menu->addAction(tr::lng_send_gif_with_caption(tr::now), [=] {
-			show->show(Box(
-				Ui::SendGifWithCaptionBox,
-				item->getDocument(),
-				peer,
-				copyDetails,
-				std::move(done)));
-		}, &st::menuIconEdit);
+		menu->addAction(
+			tr::lng_send_gif_with_caption(tr::now),
+			crl::guard(this, [=] {
+				selectInlineResult(selected, {}, true, true);
+			}),
+			&icons->menuGifCaption);
 	}
 
 	if (const auto item = _mosaic.maybeItemAt(_selected)) {
@@ -495,7 +501,7 @@ void GifsListWidget::selectInlineResult(
 		int index,
 		Api::SendOptions options,
 		bool forceSend,
-		TextWithTags caption) {
+		bool needsCaption) {
 	const auto item = _mosaic.maybeItemAt(index);
 	if (!item) {
 		return;
@@ -515,7 +521,7 @@ void GifsListWidget::selectInlineResult(
 		};
 	};
 
-	forceSend |= base::IsCtrlPressed();
+	forceSend |= _chooseBeforeLoad || base::IsCtrlPressed();
 	if (const auto photo = item->getPhoto()) {
 		using Data::PhotoSize;
 		const auto media = photo->activeMediaView();
@@ -533,25 +539,24 @@ void GifsListWidget::selectInlineResult(
 		const auto media = document->activeMediaView();
 		const auto preview = Data::VideoPreviewState(media.get());
 		if (forceSend || (media && preview.loaded())) {
-			auto from = messageSendingFrom();
-			auto sendGIFCallback = crl::guard(
-				this,
-				[=]
-				{
-					_fileChosen.fire({
-						.document = document,
-						.options = options,
-						.messageSendingFrom = from,
-						.caption = std::move(caption),
-					});
+			const auto from = messageSendingFrom();
+			const auto sendGIFCallback = crl::guard(this, [=] {
+				_fileChosen.fire({
+					.document = document,
+					.options = options,
+					.messageSendingFrom = from,
+					.needsCaption = needsCaption,
 				});
+			});
 
 			const auto &settings = AyuSettings::getInstance();
-			if (settings.gifConfirmation()) {
-				Ui::show(Ui::MakeConfirmBox({
+			if (settings.gifConfirmation()
+				&& _requireConfirmation
+				&& !needsCaption) {
+				_show->showBox(Ui::MakeConfirmBox({
 					.text = tr::ayu_ConfirmationGIF(),
 					.confirmed = sendGIFCallback,
-					.confirmText = tr::lng_send_button()
+					.confirmText = tr::lng_send_button(),
 				}));
 			} else {
 				sendGIFCallback();
@@ -566,7 +571,7 @@ void GifsListWidget::selectInlineResult(
 			}
 		}
 	} else if (const auto inlineResult = item->getResult()) {
-		if (inlineResult->onChoose(item)) {
+		if (_chooseBeforeLoad || inlineResult->onChoose(item)) {
 			options.hideViaBot = true;
 			_inlineResultChosen.fire({
 				.result = inlineResult,
@@ -585,10 +590,16 @@ void GifsListWidget::mouseMoveEvent(QMouseEvent *e) {
 
 void GifsListWidget::leaveEventHook(QEvent *e) {
 	clearSelection();
+	if (base::take(_refreshDelayed)) {
+		refreshSavedGifs();
+	}
 }
 
 void GifsListWidget::leaveToChildEvent(QEvent *e, QWidget *child) {
 	clearSelection();
+	if (base::take(_refreshDelayed)) {
+		refreshSavedGifs();
+	}
 }
 
 void GifsListWidget::enterFromChildEvent(QEvent *e, QWidget *child) {
@@ -636,6 +647,7 @@ void GifsListWidget::clearHeavyData() {
 }
 
 void GifsListWidget::refreshSavedGifs() {
+	_refreshDelayed = false;
 	if (_section == Section::Gifs) {
 		clearInlineRows(false);
 
@@ -864,7 +876,7 @@ void GifsListWidget::beforeHiding() {
 
 bool GifsListWidget::refreshInlineRows(int32 *added) {
 	auto it = _inlineCache.find(_inlineQuery);
-	const InlineCacheEntry *entry = nullptr;
+	auto entry = (const InlineCacheEntry*)nullptr;
 	if (it != _inlineCache.cend()) {
 		entry = it->second.get();
 		_inlineNextOffset = it->second->nextOffset;

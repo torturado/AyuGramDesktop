@@ -6,33 +6,284 @@
 // Copyright @Radolyn, 2026
 #include "ayu/features/filters/filters_utils.h"
 
-#include "lang_auto.h"
-#include "ayu/ayu_settings.h"
+#include "apiwrap.h"
 #include "ayu/data/ayu_database.h"
 #include "ayu/features/filters/filters_cache_controller.h"
 #include "ayu/utils/telegram_helpers.h"
+#include "ayu/ayu_settings.h"
+#include "base/qthelp_url.h"
+#include "boxes/abstract_box.h"
+#include "core/local_url_handlers.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
 #include "data/data_document.h"
+#include "data/data_media_types.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
+#include "data/data_user.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "lang/lang_text_entity.h"
+#include "lang_auto.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "ui/boxes/confirm_box.h"
 #include "ui/toast/toast.h"
 
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <optional>
 #include <QByteArray>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <qjsondocument.h>
 #include <QString>
+#include <thread>
 #include <vector>
 #include <QtNetwork/QHttpPart>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
 
 constexpr auto BACKUP_VERSION = 2;
+
+enum class PeerResolveHintType {
+	Username,
+	Invite,
+};
+
+struct PeerResolveHint {
+	PeerResolveHintType type = PeerResolveHintType::Username;
+	QString value;
+};
+
+bool HasChanges(const ApplyChanges &changes) {
+	return !changes.newFilters.empty()
+		|| !changes.removeFiltersById.empty()
+		|| !changes.filtersOverrides.empty()
+		|| !changes.newExclusions.empty()
+		|| !changes.removeExclusions.empty()
+		|| !changes.peersToBeResolved.empty();
+}
+
+void AppendChangeSummary(
+		TextWithEntities &summary,
+		TextWithEntities &&line) {
+	if (!summary.text.isEmpty()) {
+		summary.append('\n');
+	}
+	summary.append(std::move(line));
+}
+
+TextWithEntities ChangeSummaryText(const ApplyChanges &changes) {
+	auto result = tr::marked();
+
+	if (!changes.newFilters.empty()) {
+		AppendChangeSummary(
+			result,
+			tr::ayu_FiltersSheetNewFilters(
+				tr::now,
+				lt_count,
+				int(changes.newFilters.size()),
+				tr::rich));
+	}
+	if (!changes.removeFiltersById.empty()) {
+		AppendChangeSummary(
+			result,
+			tr::ayu_FiltersSheetRemovedFilters(
+				tr::now,
+				lt_count,
+				int(changes.removeFiltersById.size()),
+				tr::rich));
+	}
+	if (!changes.filtersOverrides.empty()) {
+		AppendChangeSummary(
+			result,
+			tr::ayu_FiltersSheetUpdatedFilters(
+				tr::now,
+				lt_count,
+				int(changes.filtersOverrides.size()),
+				tr::rich));
+	}
+	if (!changes.newExclusions.empty()) {
+		AppendChangeSummary(
+			result,
+			tr::ayu_FiltersSheetNewExclusions(
+				tr::now,
+				lt_count,
+				int(changes.newExclusions.size()),
+				tr::rich));
+	}
+	if (!changes.removeExclusions.empty()) {
+		AppendChangeSummary(
+			result,
+			tr::ayu_FiltersSheetRemovedExclusions(
+				tr::now,
+				lt_count,
+				int(changes.removeExclusions.size()),
+				tr::rich));
+	}
+	if (!changes.peersToBeResolved.empty()) {
+		AppendChangeSummary(
+			result,
+			tr::ayu_FiltersSheetDialogsToResolve(
+				tr::now,
+				lt_count,
+				int(changes.peersToBeResolved.size()),
+				tr::rich));
+	}
+
+	return result;
+}
+
+std::optional<PeerResolveHint> ParsePeerResolveHint(QString value) {
+	value = value.trimmed();
+	if (value.isEmpty()) {
+		return std::nullopt;
+	}
+
+	const auto converted = Core::TryConvertUrlToLocal(value);
+	const auto local = converted.isEmpty() ? value : converted;
+	const auto delimiter = local.indexOf('?');
+	const auto params = (delimiter > 0)
+		? qthelp::url_parse_params(
+			local.mid(delimiter + 1),
+			qthelp::UrlParamNameTransform::ToLower)
+		: QMap<QString, QString>();
+
+	if (local.startsWith(u"tg://join"_q, Qt::CaseInsensitive)) {
+		const auto invite = params.value(u"invite"_q);
+		if (!invite.isEmpty()) {
+			return PeerResolveHint{
+				.type = PeerResolveHintType::Invite,
+				.value = invite,
+			};
+		}
+	} else if (local.startsWith(u"tg://resolve"_q, Qt::CaseInsensitive)) {
+		const auto domain = params.value(u"domain"_q);
+		if (!domain.isEmpty()) {
+			return PeerResolveHint{
+				.type = PeerResolveHintType::Username,
+				.value = domain,
+			};
+		}
+	}
+
+	if (value.startsWith('@')) {
+		value = value.mid(1);
+	}
+	if (value.startsWith('+')) {
+		return PeerResolveHint{
+			.type = PeerResolveHintType::Invite,
+			.value = value.mid(1),
+		};
+	}
+	if (value.startsWith(u"joinchat/"_q, Qt::CaseInsensitive)) {
+		return PeerResolveHint{
+			.type = PeerResolveHintType::Invite,
+			.value = value.mid(9),
+		};
+	}
+
+	const auto slash = value.indexOf('/');
+	if (slash >= 0) {
+		value = value.left(slash);
+	}
+	if (value.isEmpty()) {
+		return std::nullopt;
+	}
+	return PeerResolveHint{
+		.type = PeerResolveHintType::Username,
+		.value = value,
+	};
+}
+
+std::vector<char> ParseFilterId(QString id) {
+	id.remove('-');
+	if (id.size() != 32) {
+		return {};
+	}
+
+	const auto bytes = QByteArray::fromHex(id.toUtf8());
+	if (bytes.size() != 16) {
+		return {};
+	}
+	return std::vector(bytes.constData(), bytes.constData() + bytes.size());
+}
+
+PeerData *LoadedPeerFromDialogId(not_null<Data::Session*> data, ID dialogId) {
+	if (!dialogId) {
+		return nullptr;
+	}
+	const auto bare = (dialogId < 0) ? -dialogId : dialogId;
+	if (dialogId > 0) {
+		return data->userLoaded(UserId(bare));
+	}
+	if (const auto channel = data->channelLoaded(ChannelId(bare))) {
+		return channel;
+	}
+	return data->chatLoaded(ChatId(bare));
+}
+
+void ResolveFilterBackupPeers(const std::vector<QString> &peerHints) {
+	const auto weak = base::make_weak(currentSession());
+
+	crl::async([=, hints = peerHints] {
+		for (const auto &entry : hints) {
+			if (!weak) {
+				return;
+			}
+			const auto hint = ParsePeerResolveHint(entry);
+			if (!hint || hint->value.isEmpty()) {
+				continue;
+			}
+			auto latch = std::make_shared<TimedCountDownLatch>(1);
+			auto floodWait = std::make_shared<std::atomic_bool>(false);
+
+			const auto onFail = [=](const MTP::Error &error) {
+				if (MTP::IsFloodError(error.type())) {
+					floodWait->store(true);
+				}
+				latch->countDown();
+			};
+
+			crl::on_main(weak, [=] {
+				const auto session = weak.get();
+				if (hint->type == PeerResolveHintType::Username) {
+					session->api().request(MTPcontacts_ResolveUsername(
+						MTP_flags(0),
+						MTP_string(hint->value),
+						MTP_string()
+					)).done([=](const MTPcontacts_ResolvedPeer &result) {
+						const auto &data = result.data();
+						session->data().processUsers(data.vusers());
+						session->data().processChats(data.vchats());
+						latch->countDown();
+					}).fail(onFail).send();
+				} else {
+					session->api().checkChatInvite(
+						hint->value,
+						[=](const MTPChatInvite &invite) {
+							invite.match([](const MTPDchatInvite &) {
+							}, [=](const MTPDchatInviteAlready &data) {
+								session->data().processChat(data.vchat());
+							}, [=](const MTPDchatInvitePeek &data) {
+								session->data().processChat(data.vchat());
+							});
+							latch->countDown();
+						},
+						onFail);
+				}
+			});
+			latch->await(std::chrono::seconds(20));
+			if (floodWait->load()) {
+				std::this_thread::sleep_for(std::chrono::seconds(20));
+			}
+		}
+	});
+}
 
 void FilterUtils::importFromLink(const QString &link) {
 	if (link.isEmpty()) {
@@ -41,15 +292,21 @@ void FilterUtils::importFromLink(const QString &link) {
 	}
 
 	const auto request = QNetworkRequest(QUrl(link));
-	_reply = _manager->get(request);
+	const auto reply = _manager->get(request);
+	const auto failed = std::make_shared<bool>(false);
 
 	connect(
-		_reply,
+		reply,
 		&QNetworkReply::finished,
 		this,
 		[=]
 		{
-			const auto responseData = _reply->readAll();
+			if (*failed) {
+				reply->deleteLater();
+				return;
+			}
+
+			const auto responseData = reply->readAll();
 
 			const auto jsonString = QString::fromUtf8(responseData);
 
@@ -57,62 +314,58 @@ void FilterUtils::importFromLink(const QString &link) {
 				LOG(("FilterUtils: Invalid response."));
 				Ui::Toast::Show(tr::ayu_FiltersToastFailImport(tr::now));
 
-				_reply->deleteLater();
+				reply->deleteLater();
 				return;
 			}
 
-			if (!handleResponse(jsonString.toUtf8())) {
-				LOG(("FilterUtils: Error handling response."));
-			}
-			_reply->deleteLater();
+			handleResponse(jsonString.toUtf8());
+			reply->deleteLater();
 		});
 
 	connect(
-		_reply,
+		reply,
 		&QNetworkReply::errorOccurred,
 		this,
 		[=](QNetworkReply::NetworkError e)
 		{
+			if (*failed) {
+				return;
+			}
+			*failed = true;
 			gotFailure(e);
-
-			_reply->deleteLater();
+			reply->deleteLater();
 		});
 }
 
 void FilterUtils::publishFilters() {
 	const auto exported = exportFilters();
 
-	auto multiPart = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+	const auto multiPart = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+	const auto append = [&](const QString &name, const QByteArray &body) {
+		auto part = QHttpPart();
+		part.setHeader(
+			QNetworkRequest::ContentDispositionHeader,
+			QVariant(u"form-data; name=\""_q + name + u"\""_q));
+		part.setBody(body);
+		multiPart->append(part);
+	};
+	append(u"content"_q, exported.toUtf8());
+	append(u"syntax"_q, "json");
+	append(u"title"_q, "AyuGram Filters");
 
-	QHttpPart contentPart;
-	contentPart.setHeader(QNetworkRequest::ContentDispositionHeader, QVariant("form-data; name=\"content\""));
-	contentPart.setBody(exported.toUtf8());
+	const auto request = QNetworkRequest(QUrl(u"https://dpaste.com/api/v2/"_q));
 
-	QHttpPart syntaxPart;
-	syntaxPart.setHeader(QNetworkRequest::ContentDispositionHeader, QVariant("form-data; name=\"syntax\""));
-	syntaxPart.setBody("json");
-
-	QHttpPart titlePart;
-	titlePart.setHeader(QNetworkRequest::ContentDispositionHeader, QVariant("form-data; name=\"title\""));
-	titlePart.setBody("AyuGram Filters");
-
-	multiPart->append(contentPart);
-	multiPart->append(syntaxPart);
-	multiPart->append(titlePart);
-
-	QNetworkRequest request(QUrl("https://dpaste.com/api/v2/"));
-
-	_reply = _manager->post(request, multiPart);
-	multiPart->setParent(_reply);
+	const auto reply = _manager->post(request, multiPart);
+	multiPart->setParent(reply);
 
 	connect(
-		_reply,
+		reply,
 		&QNetworkReply::finished,
 		this,
 		[=]
 		{
-			const auto error = _reply->error();
-			const auto location = _reply->header(QNetworkRequest::LocationHeader);
+			const auto error = reply->error();
+			const auto location = reply->header(QNetworkRequest::LocationHeader);
 
 			if (error == QNetworkReply::NoError && location.isValid()) {
 				auto url = location.toString();
@@ -121,15 +374,16 @@ void FilterUtils::publishFilters() {
 
 				Ui::Toast::Show(tr::lng_stickers_copied(tr::now));
 			} else {
-				LOG(("Failed to publish filters to dpaste, error: %1").arg(_reply->errorString()));
+				LOG(("Failed to publish filters to dpaste, error: %1"
+				).arg(reply->errorString()));
 
 				Ui::Toast::Show(tr::ayu_FiltersToastFailPublish(tr::now));
 			}
-			_reply->deleteLater();
+			reply->deleteLater();
 		});
 }
 
-bool FilterUtils::importFromJson(const QByteArray &json) {
+void FilterUtils::importFromJson(const QByteArray &json) {
 	auto error = QJsonParseError{0, QJsonParseError::NoError};
 	const auto document = QJsonDocument::fromJson(json, &error);
 
@@ -137,42 +391,46 @@ bool FilterUtils::importFromJson(const QByteArray &json) {
 		Ui::Toast::Show(tr::ayu_FiltersToastFailImport(tr::now));
 		LOG(("FilterUtils: Failed to parse JSON, error: %1"
 		).arg(error.errorString()));
-		return false;
+		return;
 	}
 	if (!document.isObject()) {
 		Ui::Toast::Show(tr::ayu_FiltersToastFailImport(tr::now));
 		LOG(("FilterUtils: not an object received in JSON"));
-		return false;
+		return;
 	}
 	const auto changes = prepareChanges(document.object());
 
-	if (changes == ApplyChanges{}) {
+	if (!HasChanges(changes)) {
 		Ui::Toast::Show(tr::ayu_FiltersToastFailNoChanges(tr::now));
 		LOG(("FilterUtils: received empty changes"));
-		return false;
+		return;
 	}
 
-	const auto any = !changes.newFilters.empty() || !changes.removeFiltersById.empty() || !changes.filtersOverrides.
-		empty() || !changes.newExclusions.empty() || !changes.removeExclusions.empty() || !changes.peersToBeResolved.
-		empty();
-
-	if (!any) {
-		Ui::Toast::Show(tr::ayu_FiltersToastFailNoChanges(tr::now));
-		return false;
-	}
-
-	applyChanges(changes);
-
-	return true;
+	auto box = Ui::MakeConfirmBox({
+		.text = ChangeSummaryText(changes),
+		.confirmed = [=](Fn<void()> close) {
+			close();
+			try {
+				applyChanges(changes);
+				Ui::Toast::Show(tr::ayu_FiltersToastSuccess(tr::now));
+			} catch (...) {
+				LOG(("FilterUtils: Failed to apply import changes"));
+				Ui::Toast::Show(tr::ayu_FiltersToastFailImport(tr::now));
+			}
+		},
+		.confirmText = tr::ayu_FiltersMenuImport(),
+		.title = tr::ayu_FiltersSheetTitle(),
+	});
+	Ui::show(std::move(box));
 }
 
 struct BackupExclusion
 {
-	ID dialogId;
+	ID dialogId = 0;
 	std::vector<char> filterId;
 
 	QJsonObject toJson() const {
-		QJsonObject json;
+		auto json = QJsonObject();
 		json["dialogId"] = dialogId;
 
 		// make it look like java's UUID
@@ -189,25 +447,24 @@ struct BackupExclusion
 };
 
 QString FilterUtils::exportFilters() {
-	auto createJsonArray = [&](const auto &container)
-	{
-		QJsonArray jsonArray;
+	const auto createJsonArray = [&](const auto &container) {
+		auto jsonArray = QJsonArray();
 		for (const auto &item : container) {
 			jsonArray.append(item.toJson());
 		}
 		return jsonArray;
 	};
 
-	QJsonArray filtersArray;
-	QJsonObject jsonObject;
+	auto filtersArray = QJsonArray();
+	auto jsonObject = QJsonObject();
 	jsonObject["version"] = BACKUP_VERSION;
 	const auto filters = AyuDatabase::getAllRegexFilters();
 
 	for (const auto &item : filters) {
-		QJsonObject filterJson;
+		auto filterJson = QJsonObject();
 		filterJson["caseInsensitive"] = item.caseInsensitive;
-		if (item.dialogId.has_value()) {
-			filterJson["dialogId"] = item.dialogId.value();
+		if (item.dialogId) {
+			filterJson["dialogId"] = *item.dialogId;
 		} else {
 			filterJson["dialogId"] = QJsonValue();
 		}
@@ -230,37 +487,34 @@ QString FilterUtils::exportFilters() {
 
 	const auto excl = AyuDatabase::getAllFiltersExclusions();
 
-
-	std::vector<BackupExclusion> exclusions;
+	auto exclusions = std::vector<BackupExclusion>();
 	exclusions.reserve(excl.size());
-
 	for (const auto &item : excl) {
-		exclusions.push_back(BackupExclusion{item.dialogId, item.filterId});
+		exclusions.push_back(BackupExclusion{ item.dialogId, item.filterId });
 	}
 
 	jsonObject["exclusions"] = createJsonArray(exclusions);
 	jsonObject["removeFiltersById"] = QJsonValue();
 	jsonObject["removeExclusions"] = QJsonValue();
 
-	QJsonObject peers;
+	auto peers = QJsonObject();
 	for (const auto &item : filters) {
-		const auto &session = currentSession();
-		if (!item.dialogId.has_value()) {
+		if (!item.dialogId) {
 			continue;
 		}
-		if (const auto peer = session->data().peer(peerFromChat(abs(item.dialogId.value())))) {
+		const auto dialogId = *item.dialogId;
+		if (const auto peer = LoadedPeerFromDialogId(
+				&currentSession()->data(),
+				dialogId)) {
 			if (!peer->username().isEmpty()) {
-				QString key = QString::number(item.dialogId.value());
-				peers[key] = peer->username();
+				peers[QString::number(dialogId)] = peer->username();
 			}
 		}
 	}
 	jsonObject["peers"] = peers;
 
-
-	QJsonDocument jsonDoc(jsonObject);
-	QByteArray jsonData = jsonDoc.toJson(QJsonDocument::Indented);
-	return QString::fromUtf8(jsonData);
+	return QString::fromUtf8(
+		QJsonDocument(jsonObject).toJson(QJsonDocument::Indented));
 }
 
 // for compatibility with Android version
@@ -270,10 +524,22 @@ int typeOfMessage(const HistoryItem *item) {
 		return 0; // TYPE_TEXT
 	}
 
+	if (item->showSimilarChannels()) {
+		return 27; // TYPE_JOINED_CHANNEL
+	}
+
 	if (!item->isService()) {
+		if (item->richPage()) {
+			return 36; // TYPE_ARTICLE
+		}
 		if (const auto media = item->media()) {
-			if (const auto invoice = media->invoice(); invoice && invoice->isPaidMedia) {
-				return 29; // TYPE_PAID_MEDIA
+			if (const auto invoice = media->invoice()) {
+				if (invoice->isPaidMedia) {
+					return 29; // TYPE_PAID_MEDIA
+				}
+				if (Data::HasUnpaidMedia(*invoice)) {
+					return 20; // TYPE_EXTENDED_MEDIA_PREVIEW
+				}
 			}
 			if (media->giveawayStart()) {
 				return 26; // TYPE_GIVEAWAY
@@ -361,9 +627,30 @@ int typeOfMessage(const HistoryItem *item) {
 					|| gift->type == Data::GiftType::Ton) {
 					return 30; // TYPE_GIFT_STARS
 				}
+				if (gift->type == Data::GiftType::ChatTheme) {
+					return 31; // TYPE_GIFT_THEME_UPDATE
+				}
+				if (gift->type == Data::GiftType::BirthdaySuggest) {
+					return 32; // TYPE_SUGGEST_BIRTHDAY
+				}
+				if (gift->type == Data::GiftType::GiftOffer) {
+					return 33; // TYPE_GIFT_OFFER
+				}
 			}
-			if (item->Get<HistoryServiceGiveawayResults>()) {
-				return 28; // TYPE_GIVEAWAY_RESULTS
+		}
+		if (item->Get<HistoryServiceGiveawayResults>()) {
+			return 28; // TYPE_GIVEAWAY_RESULTS
+		}
+		if (item->Get<HistoryServiceNoForwardsRequest>()) {
+			return 35; // TYPE_SHARING_OFFER
+		}
+		if (item->Get<HistoryServiceCommunityAdded>()) {
+			return 37; // TYPE_COMMUNITY_CHANGED
+		}
+		if (const auto finish = item->Get<HistoryServiceSuggestFinish>()) {
+			if (finish->refundType != SuggestRefundType::None
+				&& !finish->price.empty()) {
+				return 34; // TYPE_GIFT_OFFER_REJECTED
 			}
 		}
 		return 10; // TYPE_DATE
@@ -372,10 +659,14 @@ int typeOfMessage(const HistoryItem *item) {
 }
 
 QString extractSingle(const not_null<HistoryItem*> item) {
-	QString text(item->originalText().text);
-	if (!item->originalText().entities.empty()) {
-		for (const auto &entity : item->originalText().entities) {
-			if (entity.type() == EntityType::Url || entity.type() == EntityType::CustomUrl) {
+	const auto original = item->originalText();
+	auto text = original.text;
+	if (!original.entities.empty()) {
+		for (const auto &entity : original.entities) {
+			if (entity.type() == EntityType::Url) {
+				text.append("\n");
+				text.append(original.text.mid(entity.offset(), entity.length()));
+			} else if (entity.type() == EntityType::CustomUrl) {
 				text.append("\n");
 				text.append(entity.data());
 			}
@@ -385,7 +676,9 @@ QString extractSingle(const not_null<HistoryItem*> item) {
 	return text;
 }
 
-QString FilterUtils::extractAllText(const not_null<HistoryItem*> item, const Data::Group *group) {
+QString FilterUtils::ExtractAllText(
+		not_null<HistoryItem*> item,
+		const Data::Group *group) {
 	auto text = QString();
 	if (group) {
 		for (const auto &groupItem : group->items) {
@@ -402,24 +695,31 @@ QString FilterUtils::extractAllText(const not_null<HistoryItem*> item, const Dat
 		if (!markup->data.isNull()) {
 			for (const auto &row : markup->data.rows) {
 				for (const auto &button : row) {
-					text.append("<button>").append(button.text).append(" ").append(qs(button.data)).append("</button>");
-					text.append("\n");
+					text.append("<button>")
+						.append(button.text)
+						.append(" ")
+						.append(qs(button.data))
+						.append("</button>")
+						.append("\n");
 				}
 			}
 		}
 	}
 
-	text.append("\n").append("<type>").append(QString::number(typeOfMessage(item))).append("</type>");
+	text.append("\n")
+		.append("<type>")
+		.append(QString::number(typeOfMessage(item)))
+		.append("</type>");
 
 	return text;
 }
 
-bool FilterUtils::handleResponse(const QByteArray &response) {
+void FilterUtils::handleResponse(const QByteArray &response) {
 	try {
-		return importFromJson(response);
+		importFromJson(response);
 	} catch (...) {
 		LOG(("FilterUtils: Failed to apply response"));
-		return false;
+		Ui::Toast::Show(tr::ayu_FiltersToastFailImport(tr::now));
 	}
 }
 
@@ -435,161 +735,147 @@ ApplyChanges FilterUtils::prepareChanges(const QJsonObject &root) {
 		return {};
 	}
 
-
 	const auto existingFilters = AyuDatabase::getAllRegexFilters();
 	const auto existingExclusions = AyuDatabase::getAllFiltersExclusions();
 
-	std::vector<RegexFilter> filtersOverrides;
-	std::map<std::vector<char>, RegexFilter> newFilters;
-	std::vector<RegexFilterGlobalExclusion> newExclusions;
-	std::vector<QString> removeFiltersById;
-	std::vector<RegexFilterGlobalExclusion> removeExclusions;
-	std::map<long long, QString> peersToBeResolved;
+	auto filtersOverrides = std::vector<RegexFilter>();
+	auto newFilters = std::map<std::vector<char>, RegexFilter>();
+	auto newExclusions = std::vector<RegexFilterGlobalExclusion>();
+	auto removeFiltersById = std::vector<std::vector<char>>();
+	auto removeExclusions = std::vector<RegexFilterGlobalExclusion>();
+	auto peersToBeResolved = std::vector<QString>();
 
+	const auto filters = root.value("filters").toArray();
+	for (const auto &filterRef : filters) {
+		const auto filter = filterRef.toObject();
+		if (filter.isEmpty()) {
+			continue;
+		}
+		auto regex = RegexFilter();
+		regex.caseInsensitive = filter.value("caseInsensitive").toBool();
 
-	if (const auto &filters = root.value("filters").toArray(); !filters.isEmpty()) {
-		for (const auto &filterRef : filters) {
-			if (const auto filter = filterRef.toObject(); !filter.isEmpty()) {
-				RegexFilter regex;
-				regex.caseInsensitive = filter.value("caseInsensitive").toBool();
+		const auto dialogIdValue = filter.value("dialogId");
+		if (!dialogIdValue.isNull()) {
+			regex.dialogId = dialogIdValue.toVariant().toLongLong();
+		} else {
+			regex.dialogId = std::nullopt;
+		}
+		regex.enabled = filter.value("enabled").toBool();
 
-				const auto dialogIdValue = filter.value("dialogId");
-				if (!dialogIdValue.isNull()) {
-					regex.dialogId = filter.value("dialogId").toVariant().toLongLong();
-				} else {
-					regex.dialogId = std::nullopt;
-				}
-				regex.enabled = filter.value("enabled").toBool();
+		regex.id = ParseFilterId(filter.value("id").toString());
+		if (regex.id.empty()) {
+			continue;
+		}
 
-				auto idString = filter.value("id").toString();
-				idString.remove('-');
+		regex.reversed = filter.value("reversed").toBool();
+		regex.text = filter.value("text").toString().toStdString();
 
-				auto idBytes = QByteArray::fromHex(idString.toUtf8());
-				regex.id = std::vector(idBytes.constData(), idBytes.constData() + idBytes.size());
-
-				regex.reversed = filter.value("reversed").toBool();
-				regex.text = filter.value("text").toString().toStdString();
-
-
-				auto it = std::ranges::find_if(existingFilters,
-											   [&regex](const RegexFilter &f)
-											   {
-												   return f.id == regex.id;
-											   });
-				if (it != existingFilters.end()) {
-					const RegexFilter &existing = *it;
-					if (existing != regex) {
-						filtersOverrides.push_back(existing);
-					}
-				} else {
-					newFilters[regex.id] = std::move(regex);
-				}
+		const auto it = std::ranges::find_if(
+			existingFilters,
+			[&](const RegexFilter &f) { return f.id == regex.id; });
+		if (it != existingFilters.end()) {
+			if (*it != regex) {
+				filtersOverrides.push_back(std::move(regex));
 			}
+		} else {
+			newFilters[regex.id] = std::move(regex);
 		}
 	}
 
-	if (const auto exclusions = root.value("exclusions").toArray(); !exclusions.isEmpty()) {
-		for (const auto &exclusionRef : exclusions) {
-			if (const auto exclusion = exclusionRef.toObject(); !exclusion.isEmpty()) {
-				RegexFilterGlobalExclusion regex;
+	const auto exclusions = root.value("exclusions").toArray();
+	for (const auto &exclusionRef : exclusions) {
+		const auto exclusion = exclusionRef.toObject();
+		if (exclusion.isEmpty()) {
+			continue;
+		}
+		auto regex = RegexFilterGlobalExclusion();
+		regex.dialogId = exclusion.value("dialogId").toVariant().toLongLong();
+		regex.filterId = ParseFilterId(
+			exclusion.value("filterId").toString());
+		if (regex.filterId.empty()) {
+			continue;
+		}
 
-				regex.dialogId = exclusion.value("dialogId").toVariant().toLongLong();
-
-				auto filterIdString = exclusion.value("filterId").toString();
-				filterIdString.remove('-');
-
-				auto filterIdBytes = QByteArray::fromHex(filterIdString.toUtf8());
-				regex.filterId = std::vector(
-					filterIdBytes.constData(),
-					filterIdBytes.constData() + filterIdBytes.size()
-				);
-
-				auto it = std::ranges::find_if(
-					existingExclusions,
-					[&regex](const RegexFilterGlobalExclusion &f)
-					{
-						return f.dialogId == regex.dialogId && f.filterId == regex.filterId;
-					});
-
-				if (it == existingExclusions.end()) {
-					newExclusions.push_back(std::move(regex));
-				}
-			}
+		const auto it = std::ranges::find_if(
+			existingExclusions,
+			[&](const RegexFilterGlobalExclusion &f) {
+				return f.dialogId == regex.dialogId
+					&& f.filterId == regex.filterId;
+			});
+		if (it == existingExclusions.end()) {
+			newExclusions.push_back(std::move(regex));
 		}
 	}
 
-	if (const auto removeFiltersByIdJson = root.value("removeFiltersById").toArray(); !removeFiltersByIdJson.
-		isEmpty()) {
-		for (const auto &filterRef : removeFiltersByIdJson) {
-			const auto filter = filterRef.toString();
+	const auto removeFiltersByIdJson = root.value(
+		"removeFiltersById").toArray();
+	for (const auto &filterRef : removeFiltersByIdJson) {
+		const auto filterId = ParseFilterId(filterRef.toString());
+		if (filterId.empty()) {
+			continue;
+		}
 
-			const auto byteArray = filter.toUtf8();
-			const auto filterId = std::vector(byteArray.constData(), byteArray.constData() + byteArray.size());
-
-			const auto exists = std::ranges::any_of(
-				existingFilters,
-				[&](const RegexFilter &f)
-				{
-					return f.id == filterId;
-				});
-			if (exists) {
-				removeFiltersById.push_back(filter);
-			}
+		const auto exists = std::ranges::any_of(
+			existingFilters,
+			[&](const RegexFilter &f) { return f.id == filterId; });
+		if (exists) {
+			removeFiltersById.push_back(filterId);
 		}
 	}
 
-	if (const auto removeExclusionsJson = root.value("removeExclusions").toArray(); !removeExclusionsJson.isEmpty()) {
-		for (const auto &exclusionRef : removeExclusionsJson) {
-			const auto exclusionObj = exclusionRef.toObject();
-			const auto filterIdStr = exclusionObj.value("filterId").toString();
-			const qint64 dialogId = exclusionObj.value("dialogId").toVariant().toLongLong();
+	const auto removeExclusionsJson = root.value(
+		"removeExclusions").toArray();
+	for (const auto &exclusionRef : removeExclusionsJson) {
+		const auto exclusionObj = exclusionRef.toObject();
+		const auto dialogId = exclusionObj.value(
+			"dialogId").toVariant().toLongLong();
 
-			const auto byteArray = filterIdStr.toUtf8();
-			const auto filterIdVec = std::vector<char>(byteArray.constData(), byteArray.constData() + byteArray.size());
+		const auto filterId = ParseFilterId(
+			exclusionObj.value("filterId").toString());
+		if (filterId.empty()) {
+			continue;
+		}
 
-			const bool exists = std::ranges::any_of(
-				existingExclusions,
-				[&](const RegexFilterGlobalExclusion &x)
-				{
-					return x.filterId == filterIdVec && x.dialogId == dialogId;
-				});
-
-			if (exists) {
-				RegexFilterGlobalExclusion regex;
-				regex.dialogId = dialogId;
-				regex.filterId = filterIdVec;
-				removeExclusions.push_back(regex);
-			}
+		const auto exists = std::ranges::any_of(
+			existingExclusions,
+			[&](const RegexFilterGlobalExclusion &x) {
+				return x.filterId == filterId && x.dialogId == dialogId;
+			});
+		if (exists) {
+			auto regex = RegexFilterGlobalExclusion();
+			regex.dialogId = dialogId;
+			regex.filterId = filterId;
+			removeExclusions.push_back(std::move(regex));
 		}
 	}
 
-	if (const auto peersJson = root.value("peers").toObject(); !peersJson.isEmpty()) {
-		for (const auto &dialogIdStr : peersJson.keys()) {
-			bool parsed;
-			const auto dialogId = dialogIdStr.toLongLong(&parsed);
-			if (!parsed) {
-				continue;
-			}
+	const auto peersJson = root.value("peers").toObject();
+	for (const auto &dialogIdStr : peersJson.keys()) {
+		auto parsed = false;
+		const auto dialogId = dialogIdStr.toLongLong(&parsed);
 
-			// almost everytime fails
-			PeerData *peerMaybe = nullptr;
-			for (const auto &[index, account] : Core::App().domain().accounts()) {
+		auto peerMaybe = (PeerData*)nullptr;
+		if (parsed) {
+			const auto &accounts = Core::App().domain().accounts();
+			for (const auto &[index, account] : accounts) {
 				if (const auto session = account->maybeSession()) {
-					if (const auto peer = session->data().peer(peerFromChat(abs(dialogId)))) {
-						peerMaybe = peer;
+					peerMaybe = LoadedPeerFromDialogId(
+						&session->data(),
+						dialogId);
+					if (peerMaybe) {
 						break;
 					}
 				}
 			}
+		}
 
-			if (!peerMaybe) {
-				const auto username = peersJson.value(dialogIdStr).toString();
-				peersToBeResolved[dialogId] = username;
-			}
+		if (!peerMaybe) {
+			peersToBeResolved.push_back(
+				peersJson.value(dialogIdStr).toString());
 		}
 	}
 
-	ApplyChanges changes;
+	auto changes = ApplyChanges();
 	for (auto &filter : newFilters) {
 		changes.newFilters.push_back(std::move(filter.second));
 	}
@@ -611,9 +897,8 @@ void FilterUtils::applyChanges(const ApplyChanges &changes) {
 
 	if (!changes.removeFiltersById.empty()) {
 		for (const auto &id : changes.removeFiltersById) {
-			const auto byteArray = id.toUtf8();
-			const auto filterId = std::vector<char>(byteArray.constData(), byteArray.constData() + byteArray.size());
-			AyuDatabase::deleteExclusionsByFilterId(filterId);
+			AyuDatabase::deleteExclusionsByFilterId(id);
+			AyuDatabase::deleteFilter(id);
 		}
 	}
 
@@ -636,12 +921,11 @@ void FilterUtils::applyChanges(const ApplyChanges &changes) {
 	}
 
 	if (!changes.peersToBeResolved.empty()) {
-		resolveAllChats(changes.peersToBeResolved);
+		ResolveFilterBackupPeers(changes.peersToBeResolved);
 	}
 
 	FiltersCacheController::rebuildCache();
-	crl::on_main([]
-	{
+	crl::on_main([] {
 		FiltersCacheController::fireUpdate();
 	});
 }

@@ -7,8 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_main.h"
 
-#include "settings/settings_common_session.h"
-
 #include "api/api_cloud_password.h"
 #include "api/api_credits.h"
 #include "api/api_global_privacy.h"
@@ -16,8 +14,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_premium.h"
 #include "api/api_sensitive_content.h"
 #include "apiwrap.h"
-#include "base/call_delayed.h"
 #include "base/platform/base_platform_info.h"
+#include "base/call_delayed.h"
+#include "boxes/keys_legend.h"
 #include "boxes/language_box.h"
 #include "boxes/star_gift_box.h"
 #include "boxes/username_box.h"
@@ -31,7 +30,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "info/profile/info_profile_badge.h"
 #include "info/profile/info_profile_emoji_status_panel.h"
+#include "info/profile/info_profile_phone_menu.h"
 #include "info/profile/info_profile_values.h"
+#include "info/stories/info_stories_widget.h"
+#include "info/info_memento.h"
 #include "lang/lang_cloud_manager.h"
 #include "lang/lang_instance.h"
 #include "lang/lang_keys.h"
@@ -41,55 +43,61 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
-#include "settings/settings_builder.h"
+#include "menu/menu_checked_action.h"
 #include "settings/cloud_password/settings_cloud_password_input.h"
 #include "settings/sections/settings_advanced.h"
 #include "settings/sections/settings_business.h"
 #include "settings/sections/settings_calls.h"
 #include "settings/sections/settings_chat.h"
-#include "settings/settings_codes.h"
-#include "settings/settings_faq_suggestions.h"
 #include "settings/sections/settings_credits.h"
 #include "settings/sections/settings_folders.h"
 #include "settings/sections/settings_information.h"
 #include "settings/sections/settings_notifications.h"
-#include "settings/settings_power_saving.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/sections/settings_privacy_security.h"
+#include "settings/settings_builder.h"
+#include "settings/settings_codes.h"
+#include "settings/settings_common_session.h"
+#include "settings/settings_faq_suggestions.h"
+#include "settings/settings_power_saving.h"
 #include "settings/settings_scale_preview.h"
 #include "storage/localstorage.h"
-#include "ui/basic_click_handlers.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/peer_qr_box.h"
 #include "ui/controls/userpic_button.h"
+#include "ui/effects/ripple_animation.h"
 #include "ui/layers/generic_box.h"
-#include "ui/new_badges.h"
-#include "ui/power_saving.h"
-#include "ui/rect.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_utilities.h"
-#include "ui/vertical_list.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/continuous_sliders.h"
+#include "ui/toast/toast.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/widgets/menu/menu_item_base.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/slide_wrap.h"
+#include "ui/basic_click_handlers.h"
+#include "ui/power_saving.h"
+#include "ui/rect.h"
+#include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
-#include "styles/style_info.h"
-#include "styles/style_layers.h"
-#include "styles/style_menu_icons.h"
-#include "styles/style_settings.h"
 
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QWindow>
 
+#include "styles/style_chat_helpers.h"
+#include "styles/style_info.h"
+#include "styles/style_layers.h"
+#include "styles/style_menu_icons.h"
+#include "styles/style_settings.h"
+
 // AyuGram includes
 #include "ayu/ui/settings/settings_main.h"
 #include "ayu/ui/utils/ayu_profile_values.h"
 #include "ayu/utils/telegram_helpers.h"
+
 
 namespace Settings {
 namespace {
@@ -113,6 +121,7 @@ public:
 private:
 	void setupChildGeometry();
 	void initViewers();
+	void updateIdText();
 	void refreshNameGeometry(int newWidth);
 	void refreshIdGeometry(int newWidth);
 	void refreshUsernameGeometry(int newWidth);
@@ -127,6 +136,7 @@ private:
 	object_ptr<Ui::UserpicButton> _userpic;
 	object_ptr<Ui::FlatLabel> _name = { nullptr };
 	object_ptr<Ui::FlatLabel> _id = { nullptr };
+	QString _idText;
 	object_ptr<Ui::FlatLabel> _username = { nullptr };
 	object_ptr<Ui::IconButton> _qrButton = { nullptr };
 
@@ -166,7 +176,9 @@ Cover::Cover(
 			Window::GifPauseReason::Layer);
 	},
 	0, // customStatusLoopsLimit
-	Info::Profile::BadgeType::Extera | Info::Profile::BadgeType::ExteraSupporter | Info::Profile::BadgeType::ExteraCustom)
+	(Info::Profile::BadgeType::Extera
+		| Info::Profile::BadgeType::ExteraSupporter
+		| Info::Profile::BadgeType::ExteraCustom))
 , _userpic(
 	this,
 	controller,
@@ -175,7 +187,7 @@ Cover::Cover(
 	Ui::UserpicButton::Source::PeerPhoto,
 	st::infoProfileCover.photo)
 , _name(this, st::infoProfileCover.name)
-, _id(this, st::defaultFlatLabel)
+, _id(this, st::defaultFlatLabel, st::popupMenuWithIcons)
 , _username(this, st::infoProfileMegagroupCover.status) {
 	_user->updateFull();
 
@@ -186,11 +198,13 @@ Cover::Cover(
 	_id->setContextCopyText(tr::ayu_ContextCopyID(tr::now));
 	const auto hook = [=](Ui::FlatLabel::ContextMenuRequest request) {
 		if (request.selection.empty()) {
-			const auto c = [=] {
-				auto id = IDString(_user);
-				TextUtilities::SetClipboardText({ id });
+			const auto callback = [=] {
+				TextUtilities::SetClipboardText({ IDString(_user) });
 			};
-			request.menu->addAction(tr::ayu_ContextCopyID(tr::now), c);
+			request.menu->addAction(
+				tr::ayu_ContextCopyID(tr::now),
+				callback,
+				&st::menuIconCopy);
 		} else {
 			_id->fillContextMenu(request);
 		}
@@ -200,6 +214,7 @@ Cover::Cover(
 	initViewers();
 	setupChildGeometry();
 
+	_userpic->setVideoAllowed(true);
 	_userpic->switchChangePhotoOverlay(_user->isSelf(), [=](
 			Ui::UserpicButton::ChosenImage chosen) {
 		auto &image = chosen.image;
@@ -208,9 +223,10 @@ Cover::Cover(
 		_user->session().api().peerPhoto().upload(
 			_user,
 			{
-				std::move(image),
-				chosen.markup.documentId,
-				chosen.markup.colors,
+				.image = std::move(image),
+				.markupDocumentId = chosen.markup.documentId,
+				.markupColors = chosen.markup.colors,
+				.video = std::move(chosen.video),
 			});
 		if (!isMarkup) {
 			_userpic->showUploadProgress();
@@ -241,13 +257,9 @@ Cover::Cover(
 	_qrButton->setClickedCallback([=, show = controller->uiShow()] {
 		Ui::DefaultShowFillPeerQrBoxCallback(show, _user);
 	});
-	Info::Profile::UsernamesValue(
-		_user
-	) | rpl::on_next([=](const auto &usernames) {
-		_qrButton->setVisible(!usernames.empty());
-		refreshNameGeometry(width());
-		refreshQrButtonGeometry(width());
-	}, _qrButton->lifetime());
+	_qrButton->show();
+	refreshNameGeometry(width());
+	refreshQrButtonGeometry(width());
 }
 
 Cover::~Cover() = default;
@@ -278,8 +290,8 @@ void Cover::initViewers() {
 	rpl::single(
 		tr::marked(IDString(_user))
 	) | rpl::on_next([=](const TextWithEntities &value) {
-		_id->setText(value.text);
-		refreshIdGeometry(width());
+		_idText = value.text;
+		updateIdText();
 	}, lifetime());
 
 	Info::Profile::UsernameValue(
@@ -301,7 +313,11 @@ void Cover::initViewers() {
 		} else {
 			QGuiApplication::clipboard()->setText(
 				_user->session().createInternalLinkFull(username));
-			_controller->showToast(tr::lng_username_copied(tr::now));
+			_controller->showToast({
+				.text = { tr::lng_username_copied(tr::now) },
+				.iconLottie = u"toast/voip_invite"_q,
+				.iconLottieSize = st::toastLottieIconSize,
+			});
 		}
 	});
 }
@@ -319,8 +335,11 @@ void Cover::refreshNameGeometry(int newWidth) {
 	if (const auto width = _badge.widget() ? _badge.widget()->width() : 0) {
 		nameWidth -= st::infoVerifiedCheckPosition.x() + width;
 	}
-	if (const auto width = _exteraBadge.widget() ? _exteraBadge.widget()->width() : 0) {
-		nameWidth -= st::infoVerifiedCheckPosition.x() + width;
+	const auto exteraWidth = _exteraBadge.widget()
+		? _exteraBadge.widget()->width()
+		: 0;
+	if (exteraWidth) {
+		nameWidth -= st::infoVerifiedCheckPosition.x() + exteraWidth;
 	}
 	_name->resizeToNaturalWidth(nameWidth);
 	_name->moveToLeft(nameLeft, nameTop, newWidth);
@@ -330,9 +349,14 @@ void Cover::refreshNameGeometry(int newWidth) {
 	_badge.move(badgeLeft, badgeTop, badgeBottom);
 	const auto exteraBadgeLeft = badgeLeft
 		+ (_badge.widget()
-			   ? (_badge.widget()->width() + st::infoVerifiedCheckPosition.x())
-			   : 0);
+			? (_badge.widget()->width() + st::infoVerifiedCheckPosition.x())
+			: 0);
 	_exteraBadge.move(exteraBadgeLeft, badgeTop, badgeBottom);
+}
+
+void Cover::updateIdText() {
+	_id->setText(_idText);
+	refreshIdGeometry(width());
 }
 
 void Cover::refreshIdGeometry(int newWidth) {
@@ -380,10 +404,13 @@ void BuildSectionButtons(SectionBuilder &builder) {
 	builder.addSkip();
 
 	if (!session->supportMode()) {
-		builder.addSectionButton({
+		builder.addButton({
 			.title = tr::lng_settings_my_account(),
-			.targetSection = InformationId(),
 			.icon = { &st::menuIconProfile },
+			.onClick = [=] {
+				controller->showSection(
+					Info::Stories::MakeMyProfile(session->user()));
+			},
 			.keywords = { u"profile"_q, u"edit"_q, u"information"_q },
 		});
 	}
@@ -578,7 +605,7 @@ void BuildPremiumSection(SectionBuilder &builder) {
 		builder.addButton({
 			.id = u"main/send-gift"_q,
 			.title = tr::lng_settings_gift_premium(),
-			.icon = { .icon = &st::menuIconGiftPremium, .newBadge = true },
+			.icon = { .icon = &st::menuIconGiftPremium },
 			.onClick = [=] { Ui::ChooseStarGiftRecipient(controller); },
 			.keywords = { u"present"_q, u"send"_q },
 		});
@@ -587,26 +614,60 @@ void BuildPremiumSection(SectionBuilder &builder) {
 	builder.addSkip();
 }
 
+class CircleRippleIconButton final : public Ui::IconButton {
+public:
+	using Ui::IconButton::IconButton;
+
+protected:
+	QImage prepareRippleMask() const override {
+		return Ui::RippleAnimation::EllipseMask(size());
+	}
+};
+
 void BuildHelpSection(SectionBuilder &builder) {
 	builder.addDivider();
 	builder.addSkip();
 
 	const auto controller = builder.controller();
-	builder.addButton({
+	const auto faq = builder.addButton({
 		.id = u"main/faq"_q,
 		.title = tr::lng_settings_faq(),
 		.icon = { &st::menuIconFaq },
 		.onClick = [=] { OpenFaq(controller); },
-		.keywords = { u"help"_q, u"support"_q, u"questions"_q },
+		.keywords = {
+			u"help"_q,
+			u"support"_q,
+			u"questions"_q,
+			u"shortcuts"_q,
+			u"keyboard"_q,
+			u"hotkeys"_q,
+			u"legend"_q,
+			u"gestures"_q,
+		},
 	});
+	if (faq) {
+		const auto legend = Ui::CreateChild<CircleRippleIconButton>(
+			faq,
+			st::settingsFaqKeysLegend);
+		legend->setAccessibleName(tr::lng_keys_legend_title(tr::now));
+		faq->sizeValue(
+		) | rpl::on_next([=](const QSize &size) {
+			const auto right = st::settingsButtonRightSkip
+				- st::settingsFaqKeysLegend.iconPosition.x();
+			legend->moveToRight(
+				right,
+				(size.height() - legend->height()) / 2);
+		}, legend->lifetime());
+		legend->setClickedCallback([=] {
+			ShowKeysLegend(&controller->window());
+		});
+	}
 
 	builder.addButton({
 		.id = u"main/features"_q,
 		.title = tr::lng_settings_features(),
 		.icon = { &st::menuIconEmojiObjects },
-		.onClick = [] {
-			UrlClickHandler::Open(tr::lng_telegram_features_url(tr::now));
-		},
+		.onClick = [=] { OpenFeatures(controller); },
 		.keywords = { u"tips"_q, u"tutorial"_q },
 	});
 
@@ -673,6 +734,7 @@ void Main::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 	const auto &list = Core::App().domain().accounts();
 	if (list.size() < Core::App().domain().maxAccounts()) {
 		addAction(tr::lng_menu_add_account(tr::now), [=] {
+			Core::App().setActivePrimaryWindow(&controller()->window());
 			Core::App().domain().addActivated(MTP::Environment{});
 		}, &st::menuIconAddAccount);
 	}
@@ -685,7 +747,7 @@ void Main::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 	const auto window = &controller()->window();
 	const auto logout = addAction({
 		.text = tr::lng_settings_logout(tr::now),
-		.handler = [=] { window->showLogoutConfirmation(); },
+		.handler = [=] { window->showLogoutOptions(); },
 		.icon = &st::menuIconLeaveAttention,
 		.isAttention = true,
 	});
@@ -769,12 +831,10 @@ void Main::showFinished() {
 	if (controller()->takeHighlightControlId(emojiId)) {
 		if (const auto popupMenu = _userpic->showChangePhotoMenu()) {
 			const auto menu = popupMenu->menu();
-			for (const auto &action : menu->actions()) {
+			for (const auto &action : menu->items()) {
 				const auto controlId = "highlight-control-id";
 				if (action->property(controlId).toString() == emojiId) {
-					if (const auto item = menu->itemForAction(action)) {
-						HighlightWidget(item);
-					}
+					HighlightWidget(action.get());
 					break;
 				}
 			}
@@ -876,8 +936,8 @@ void SetupValidatePhoneNumberSuggestion(
 		st::boxRowPadding);
 	label->setClickHandlerFilter([=, weak = base::make_weak(controller)](
 			const auto &...) {
-		UrlClickHandler::Open(
-			tr::lng_settings_suggestion_phone_number_about_link(tr::now),
+		HiddenUrlClickHandler::OpenTranslated(
+			tr::lng_settings_suggestion_phone_number_about_link,
 			QVariant::fromValue(ClickHandlerContext{
 				.sessionWindow = weak,
 			}));
@@ -896,6 +956,7 @@ void SetupValidatePhoneNumberSuggestion(
 		wrap,
 		tr::lng_box_yes(),
 		st::inviteLinkButton);
+	yes->setFullRadius(true);
 	yes->setClickedCallback([=] {
 		controller->session().promoSuggestions().dismiss(
 			kSugValidatePhone.utf8());
@@ -905,6 +966,7 @@ void SetupValidatePhoneNumberSuggestion(
 		wrap,
 		tr::lng_box_no(),
 		st::inviteLinkButton);
+	no->setFullRadius(true);
 	no->setClickedCallback([=] {
 		const auto sharedLabel = std::make_shared<base::weak_qptr<Ui::FlatLabel>>();
 		const auto height = st::boxLabel.style.font->height;
@@ -996,6 +1058,7 @@ void SetupValidatePasswordSuggestion(
 		wrap,
 		tr::lng_settings_suggestion_password_yes(),
 		st::inviteLinkButton);
+	yes->setFullRadius(true);
 	yes->setClickedCallback([=] {
 		controller->session().promoSuggestions().dismiss(
 			Data::PromoSuggestions::SugValidatePassword());
@@ -1005,6 +1068,7 @@ void SetupValidatePasswordSuggestion(
 		wrap,
 		tr::lng_settings_suggestion_password_no(),
 		st::inviteLinkButton);
+	no->setFullRadius(true);
 	no->setClickedCallback([=] {
 		showOther(Settings::CloudPasswordSuggestionInputId());
 	});
@@ -1184,8 +1248,16 @@ Type MainId() {
 }
 
 void OpenFaq(base::weak_ptr<Window::SessionController> weak) {
-	UrlClickHandler::Open(
-		tr::lng_settings_faq_link(tr::now),
+	HiddenUrlClickHandler::OpenTranslated(
+		tr::lng_settings_faq_link,
+		QVariant::fromValue(ClickHandlerContext{
+			.sessionWindow = weak,
+		}));
+}
+
+void OpenFeatures(base::weak_ptr<Window::SessionController> weak) {
+	HiddenUrlClickHandler::OpenTranslated(
+		tr::lng_telegram_features_url,
 		QVariant::fromValue(ClickHandlerContext{
 			.sessionWindow = weak,
 		}));

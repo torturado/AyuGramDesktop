@@ -4,7 +4,17 @@
 
 [ English  |   [Русский](README-RU.md) ]
 
-This repository includes **caching and download APIs** exposed locally for automation (e.g. scripts, bots, integrations). Configure and use them via the in-app settings and `tdata/ayu_settings.json` (e.g. `localApiEnabled`, `localApiPort`, `localApiKey`).
+## Local download API
+
+This fork listens on `127.0.0.1:8080` by default. Edit `localApiEnabled`, `localApiPort` and `localApiKey` in `tdata/ayu_settings.json` while AyuGram is closed. With an empty key, local scripts can connect using `127.0.0.1` or `localhost` and the configured port. Requests with `Origin` or `Sec-Fetch-Site` headers are rejected in this mode. With a key, send it in `X-API-Key` on every request.
+
+- `GET /health` checks the listener. The other endpoints require an unlocked client.
+- `POST /load-messages` fetches a message using JSON fields `peer`, `msg` and optional `session` (Telegram user ID, defaulting to the active account).
+- `POST /download` takes the same fields plus an absolute `path` and returns an `id`. It reuses cached messages, so preloading is optional. Choose a new destination. Conflicting files or active transfers return HTTP 409.
+- `GET /progress?id=…` returns `ready` and `total` in bytes. Successful downloads report `completed: true` and retain the legacy `state: "unknown"`.
+- `POST /cancel` takes a JSON `id`. Repeated cancellation succeeds. Completed downloads return HTTP 409.
+
+The client retains up to 1,024 download IDs in memory and evicts old inactive entries first.
 
 ## Features
 
@@ -61,7 +71,7 @@ scoop install ayugram
 
 #### Self-built
 
-Follow [official guide](https://github.com/AyuGram/AyuGramDesktop/blob/dev/docs/building-win-x64.md) if you want to
+Follow [official guide](https://github.com/AyuGram/AyuGramDesktop/blob/dev/docs/building-win.md) if you want to
 build by yourself.
 
 ### macOS
@@ -104,10 +114,10 @@ Install `ayugram-desktop` from [nixpkgs](https://search.nixos.org/packages?chann
 
 ### Gentoo Linux
 
-See [this repository](https://github.com/OverLessArtem/ayugram-ebuild-gentoo) for installation manual.
+See [this repository](https://codeberg.org/OverLessArtem/ayugram-ebuild-gentoo) for installation manual.
 
 ### Void Linux
-See [this repository](https://github.com/OverLessArtem/ayugram-template-void) for installation manual.
+See [this repository](https://codeberg.org/OverLessArtem/ayugram-template-void) for installation manual.
 
 ### EPM
 
@@ -126,14 +136,6 @@ dnf install ayugram-desktop
 Flatpak: https://github.com/0FL01/AyuGramDesktop-flatpak
 
 Or follow the [official guide](https://github.com/AyuGram/AyuGramDesktop/blob/dev/docs/building-linux.md).
-
-### Remarks for Windows
-
-Make sure you have these components installed with VS Build Tools:
-
-- C++ MFC latest (x86 & x64)
-- C++ ATL latest (x86 & x64)
-- latest Windows 11 SDK
 
 ## Donation
 
@@ -163,4 +165,4 @@ Enjoy using **AyuGram**? Consider sending us a tip!
 
 ### Bots
 
-- [TelegramDB](https://t.me/tgdatabase) for username lookup by ID
+- [TelegramDB](https://t.me/tgdatabase) for username lookup by ID (until closing free inline mode at 2 April 2026)

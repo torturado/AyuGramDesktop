@@ -9,8 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/platform/base_platform_info.h"
 #include "base/event_filter.h"
-#include "data/data_user.h"
 #include "data/data_peer_values.h"
+#include "data/data_user.h"
 #include "history/history_item_components.h"
 #include "main/main_session.h"
 #include "ui/chat/chat_style.h"
@@ -26,13 +26,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/section_widget.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_chat.h"
+#include "styles/style_chat_style.h"
 
 #include <QtGui/QGuiApplication>
 #include <QtGui/QScreen>
 
 // AyuGram includes
+#include "ayu/ayu_settings.h"
 #include "ayu/ui/ayu_userpic.h"
+#include "ui/chat/chat_style_radius.h"
 
 
 namespace Settings {
@@ -704,13 +708,15 @@ void Preview::paintReply(Painter &p, QRect clip) {
 			outline,
 			_replyRect.height());
 		p.drawRoundedRect(_replyRect, radius, radius);
-		p.setOpacity(Ui::kDefaultBgOpacity);
-		p.setClipRect(
-			_replyRect.x() + outline,
-			_replyRect.y(),
-			_replyRect.width() - outline,
-			_replyRect.height());
-		p.drawRoundedRect(_replyRect, radius, radius);
+		if (!AyuSettings::getInstance().simpleQuotesAndReplies()) {
+			p.setOpacity(Ui::kDefaultBgOpacity);
+			p.setClipRect(
+				_replyRect.x() + outline,
+				_replyRect.y(),
+				_replyRect.width() - outline,
+				_replyRect.height());
+			p.drawRoundedRect(_replyRect, radius, radius);
+		}
 	}
 	p.setOpacity(1.);
 	p.setClipping(false);
@@ -769,7 +775,8 @@ void Preview::validateBubbleCache() {
 	if (!_bubbleCorners.p[0].isNull()) {
 		return;
 	}
-	const auto radius = scaled(16); // st::bubbleRadiusLarge
+	const auto radius = scaled(16) * Ui::BubbleRadiusLarge()
+		/ st::bubbleRadiusLarge; // st::bubbleRadiusLarge
 	_bubbleCorners = Ui::PrepareCornerPixmaps(radius, st::msgInBg);
 	_bubbleCorners.p[2] = {};
 	_bubbleTail = scaled(st::historyBubbleTailInLeft, st::msgInBg->c);

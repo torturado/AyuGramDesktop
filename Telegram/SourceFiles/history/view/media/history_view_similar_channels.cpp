@@ -8,14 +8,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/media/history_view_similar_channels.h"
 
 #include "api/api_chat_participants.h"
+#include "api/api_feed_events.h"
 #include "apiwrap.h"
 #include "boxes/peer_lists_box.h"
 #include "core/click_handler_types.h"
 #include "data/data_channel.h"
 #include "data/data_premium_limits.h"
 #include "data/data_session.h"
-#include "history/view/history_view_element.h"
 #include "history/view/history_view_cursor_state.h"
+#include "history/view/history_view_element.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "info/similar_peers/info_similar_peers_widget.h"
@@ -32,8 +33,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/dynamic_thumbnails.h"
 #include "ui/painter.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_chat.h"
+#include "styles/style_chat_style.h"
 #include "styles/style_polls.h"
+
+// AyuGram includes
+#include "ui/chat/chat_style_radius.h"
+
 
 namespace HistoryView {
 namespace {
@@ -89,6 +96,18 @@ using Channels = Api::ChatParticipants::Peers;
 					channel,
 					Info::Section::Type::SimilarPeers));
 		}
+	});
+}
+
+[[nodiscard]] ClickHandlerPtr MakeOpenLink(not_null<ChannelData*> channel) {
+	const auto open = channel->openLink();
+	return std::make_shared<LambdaClickHandler>([=](ClickContext context) {
+		channel->session().api().feedEvents().add({
+			.peer = channel,
+			.action = Api::FeedAction::OpenChannel,
+			.tag = { .surface = Api::EventSurface::ChannelRec },
+		});
+		open->onClick(context);
 	});
 }
 
@@ -302,7 +321,7 @@ void SimilarChannels::draw(Painter &p, const PaintContext &context) const {
 		if (cachedp) {
 			q->setCompositionMode(QPainter::CompositionMode_DestinationIn);
 			const auto corners = _roundedCorners.data();
-			const auto side = st::bubbleRadiusLarge;
+			const auto side = Ui::BubbleRadiusLarge();
 			q->drawImage(0, 0, corners[Images::kTopLeft]);
 			q->drawImage(width() - side, 0, corners[Images::kTopRight]);
 			q->drawImage(0, height() - side, corners[Images::kBottomLeft]);
@@ -473,7 +492,7 @@ void SimilarChannels::ensureCacheReady(QSize size) const {
 			QImage::Format_ARGB32_Premultiplied);
 		_roundedCache.setDevicePixelRatio(ratio);
 	}
-	const auto radius = st::bubbleRadiusLarge;
+	const auto radius = Ui::BubbleRadiusLarge();
 	if (_roundedCorners.front().size() != QSize(radius, radius) * ratio) {
 		_roundedCorners = Images::CornersMask(radius);
 	}
@@ -569,7 +588,7 @@ QSize SimilarChannels::countOptimalSize() {
 		auto &last = _channels.back();
 		last.link = moreCounter
 			? MakeViewAllLink(parent()->history()->peer->asChannel(), true)
-			: channel->openLink();
+			: MakeOpenLink(channel);
 
 		const auto counter = moreCounter
 			? moreCounter

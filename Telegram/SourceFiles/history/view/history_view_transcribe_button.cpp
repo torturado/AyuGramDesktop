@@ -7,25 +7,26 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_transcribe_button.h"
 
+#include "api/api_transcribes.h"
+#include "apiwrap.h"
 #include "base/unixtime.h"
 #include "boxes/premium_preview_box.h"
 #include "core/click_handler_types.h" // ClickHandlerContext
-#include "history/history.h"
-#include "history/history_item.h"
 #include "data/data_document.h"
 #include "data/data_session.h"
-#include "main/main_session.h"
+#include "history/history.h"
+#include "history/history_item.h"
 #include "lang/lang_keys.h"
+#include "main/main_session.h"
 #include "settings/sections/settings_premium.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/radial_animation.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
-#include "api/api_transcribes.h"
-#include "apiwrap.h"
-#include "styles/style_chat.h"
 #include "window/window_session_controller.h"
+
+#include "styles/style_chat.h"
 
 namespace HistoryView {
 namespace {
@@ -107,6 +108,7 @@ void TranscribeButton::paint(
 	auto hq = PainterHighQualityEnabler(p);
 	const auto opened = _openedAnimation.value(_opened ? 1. : 0.);
 	const auto stm = context.messageStyle();
+	const auto baseOpacity = p.opacity();
 	if (_roundview || _summarize) {
 		_lastPaintedPoint = { x, y };
 		const auto r = QRect(QPoint(x, y), size());
@@ -247,10 +249,9 @@ void TranscribeButton::paint(
 				pen.color(),
 				_st->bg);
 		} else if (state.arcLength < arc::kFullLength) {
-			const auto opacity = p.opacity();
-			p.setOpacity(state.shown * (1. - opened));
+			p.setOpacity(baseOpacity * state.shown * (1. - opened));
 			p.drawArc(r, state.arcFrom, state.arcLength);
-			p.setOpacity(opacity);
+			p.setOpacity(baseOpacity);
 		}
 
 		return;
@@ -291,7 +292,7 @@ void TranscribeButton::paint(
 	if (opened > 0.) {
 		if (opened != 1.) {
 			p.save();
-			p.setOpacity(opened);
+			p.setOpacity(baseOpacity * opened);
 			p.translate(r.center());
 			p.scale(opened, opened);
 			p.translate(-r.center());
@@ -304,7 +305,7 @@ void TranscribeButton::paint(
 	if (opened < 1.) {
 		if (opened != 0.) {
 			p.save();
-			p.setOpacity(1. - opened);
+			p.setOpacity(baseOpacity * (1. - opened));
 			p.translate(r.center());
 			p.scale(1. - opened, 1. - opened);
 			p.translate(-r.center());
@@ -326,7 +327,7 @@ void TranscribeButton::paint(
 			p.restore();
 		}
 	}
-	p.setOpacity(1.);
+	p.setOpacity(baseOpacity);
 }
 
 bool TranscribeButton::hasLock() const {
@@ -338,7 +339,9 @@ bool TranscribeButton::hasLock() const {
 	if (_summarize) {
 		return transcribes->summary(_item).premiumRequired;
 	}
-	if (transcribes->freeFor(_item) || transcribes->trialsCount()) {
+	if (transcribes->onDevice(_item)
+		|| transcribes->freeFor(_item)
+		|| transcribes->trialsCount()) {
 		return false;
 	}
 	const auto until = transcribes->trialsRefreshAt();
@@ -378,8 +381,9 @@ ClickHandlerPtr TranscribeButton::link() {
 		if (!item) {
 			return;
 		}
-		if (session->premium()) {
-			auto &transcribes = session->api().transcribes();
+		auto &transcribes = session->api().transcribes();
+		if (session->premium()
+			|| (!summarize && transcribes.onDevice(item))) {
 			return summarize
 				? transcribes.toggleSummary(item)
 				: transcribes.toggle(item);

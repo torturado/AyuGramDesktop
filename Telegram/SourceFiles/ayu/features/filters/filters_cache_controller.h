@@ -10,30 +10,50 @@
 #include "ayu/features/filters/filters_controller.h"
 #include "rpl/producer.h"
 
+#include <memory>
+#include <unordered_map>
+#include <unordered_set>
+
 namespace Data {
 struct Group;
-}
-
-using namespace FiltersController;
+} // namespace Data
 
 namespace FiltersCacheController {
+
+using HashablePattern = FiltersController::HashablePattern;
+using PatternHasher = FiltersController::PatternHasher;
+using ReversiblePattern = FiltersController::ReversiblePattern;
+using ExclusionsByDialogId = std::unordered_map<
+	ID,
+	std::unordered_set<HashablePattern, PatternHasher>>;
 
 void fireUpdate();
 [[nodiscard]] rpl::producer<> updates();
 
 void rebuildCache();
 
-std::unordered_map<long long, std::unordered_set<HashablePattern, PatternHasher>> buildExclusions(
+struct Cache
+{
+	std::vector<HashablePattern> sharedPatterns;
+	std::unordered_map<ID, std::vector<ReversiblePattern>> patternsByDialogId;
+	ExclusionsByDialogId exclusionsByDialogId;
+};
+
+[[nodiscard]] std::shared_ptr<const Cache> snapshot();
+
+ExclusionsByDialogId buildExclusions(
 	const std::vector<RegexFilterGlobalExclusion> &exclusions,
 	const std::vector<HashablePattern> &shared);
 
 std::optional<bool> isFiltered(not_null<HistoryItem*> item);
-void putFiltered(not_null<HistoryItem*> item, const Data::Group *group, bool res);
+bool hasFilteredMessages(not_null<PeerData*> peer);
+void putHiddenBlockedMessage(not_null<HistoryItem*> item);
+void putFiltered(
+	not_null<HistoryItem*> item,
+	const Data::Group *group,
+	bool res,
+	const std::shared_ptr<const Cache> &matchedCache);
 
 void invalidate(not_null<HistoryItem*> item);
 
-std::optional<std::vector<ReversiblePattern>> getPatternsByDialogId(uint64 dialogId);
-std::optional<const std::unordered_set<HashablePattern, PatternHasher>> getExclusionsByDialogId(long long dialogId);
-const std::vector<HashablePattern> &getSharedPatterns();
-
-}
+} // namespace FiltersCacheController

@@ -7,19 +7,20 @@
 #include "ayu/ui/settings/settings_chats.h"
 
 #include "lang_auto.h"
-#include "ayu/ayu_settings.h"
 #include "ayu/ui/boxes/edit_mark_box.h"
 #include "ayu/ui/components/message_preview.h"
 #include "ayu/ui/settings/ayu_builder.h"
 #include "ayu/ui/settings/settings_ayu_utils.h"
 #include "ayu/ui/settings/settings_main.h"
+#include "ayu/ayu_settings.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common.h"
+#include "ui/wrap/vertical_layout.h"
+#include "window/window_session_controller.h"
+
 #include "styles/style_ayu_icons.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
-#include "ui/wrap/vertical_layout.h"
-#include "window/window_session_controller.h"
 
 #include <memory>
 
@@ -34,6 +35,16 @@ struct PreviewState {
 	MessagePreview *widget = nullptr;
 };
 
+using ContextMenuSetter = void (AyuSettings::*)(ContextMenuVisibility);
+
+[[nodiscard]] Fn<void(int)> SetContextMenuVisibility(
+		ContextMenuSetter setter) {
+	return [=](int index) {
+		(AyuSettings::getInstance().*setter)(
+			static_cast<ContextMenuVisibility>(index));
+	};
+}
+
 void BuildStickersAndEmoji(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	builder.addSubsectionTitle(tr::lng_settings_stickers_emoji());
 
@@ -42,6 +53,14 @@ void BuildStickersAndEmoji(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.title = tr::ayu_ShowOnlyAddedEmojisAndStickers(),
 		.getter = &AyuSettings::showOnlyAddedEmojisAndStickers,
 		.setter = &AyuSettings::setShowOnlyAddedEmojisAndStickers,
+	});
+
+	ayu.addSettingToggle({
+		.id = u"ayu/unlimitedRecentStickers"_q,
+		.altIds = { u"ayu/recentStickersCount"_q },
+		.title = tr::ayu_SettingsUnlimitedRecentStickers(),
+		.getter = &AyuSettings::unlimitedRecentStickers,
+		.setter = &AyuSettings::setUnlimitedRecentStickers,
 	});
 
 	ayu.addCollapsibleToggle({
@@ -70,44 +89,35 @@ void BuildStickersAndEmoji(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	ayu.addSectionDivider();
 }
 
-void BuildRecentStickersLimit(SectionBuilder &builder, AyuSectionBuilder &ayu) {
-	auto *settings = &AyuSettings::getInstance();
-
-	ayu.addSlider({
-		.id = u"ayu/recentStickersCount"_q,
-		.title = tr::ayu_SettingsRecentStickersCount(),
-		.steps = 200 + 1,
-		.current = settings->recentStickersCount(),
-		.indexToValue = [](int index) { return index; },
-		.onChanged = nullptr,
-		.onFinalChanged = [](int amount) {
-			AyuSettings::getInstance().setRecentStickersCount(amount);
-		},
-		.formatLabel = [](int amount) { return QString::number(amount); },
-	});
-
-	ayu.addSectionDivider();
-}
-
 void BuildGroupsAndChannels(SectionBuilder &builder, AyuSectionBuilder &ayu) {
-	auto *settings = &AyuSettings::getInstance();
+	const auto settings = &AyuSettings::getInstance();
 
 	builder.addSubsectionTitle(tr::lng_premium_double_limits_subtitle_channels());
 
+	static constexpr auto kBottomButtons = std::array{
+		ChannelBottomButton::Hidden,
+		ChannelBottomButton::AddToNews,
+		ChannelBottomButton::MuteUnmute,
+		ChannelBottomButton::DiscussWithFallback,
+	};
+	const auto bottomButton = ranges::find(
+		kBottomButtons,
+		settings->channelBottomButton());
 	ayu.addChooseButton({
 		.id = u"ayu/channelBottomButton"_q,
 		.altIds = { u"ayu/bottomButton"_q },
 		.title = tr::ayu_ChannelBottomButton(),
 		.boxTitle = tr::ayu_ChannelBottomButton(),
-		.initialSelection = static_cast<int>(settings->channelBottomButton()),
+		.initialSelection = int(bottomButton - kBottomButtons.begin()),
 		.options = {
 			tr::ayu_ChannelBottomButtonHide(tr::now),
+			tr::lng_channel_add_to_news(tr::now),
 			tr::ayu_ChannelBottomButtonMute(tr::now),
 			tr::ayu_ChannelBottomButtonDiscuss(tr::now),
 		},
 		.setter = [](int index) {
 			AyuSettings::getInstance().setChannelBottomButton(
-				static_cast<ChannelBottomButton>(index));
+				kBottomButtons[index]);
 		},
 	});
 
@@ -116,6 +126,18 @@ void BuildGroupsAndChannels(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.title = tr::ayu_QuickAdminShortcuts(),
 		.getter = &AyuSettings::quickAdminShortcuts,
 		.setter = &AyuSettings::setQuickAdminShortcuts,
+	});
+	ayu.addSettingToggle({
+		.id = u"ayu/disableGreetingSticker"_q,
+		.title = tr::ayu_DisableGreetingSticker(),
+		.getter = &AyuSettings::disableGreetingSticker,
+		.setter = &AyuSettings::setDisableGreetingSticker,
+	});
+	ayu.addSettingToggle({
+		.id = u"ayu/autoRunWidgets"_q,
+		.title = tr::ayu_AutoRunWidgets(),
+		.getter = &AyuSettings::autoRunWidgets,
+		.setter = &AyuSettings::setAutoRunWidgets,
 	});
 	ayu.addSettingToggle({
 		.id = u"ayu/showMessageShot"_q,
@@ -133,7 +155,7 @@ void BuildMarks(
 		SectionBuilder &builder,
 		AyuSectionBuilder &ayu,
 		std::shared_ptr<PreviewState> previewState) {
-	auto *settings = &AyuSettings::getInstance();
+	const auto settings = &AyuSettings::getInstance();
 	const auto controller = builder.controller();
 
 	builder.addSubsectionTitle(tr::lng_settings_messages());
@@ -166,14 +188,13 @@ void BuildMarks(
 			.st = &st::settingsButtonNoIcon,
 			.label = AyuSettings::getInstance().deletedMarkValue(),
 			.onClick = [=] {
-				auto box = Box<EditMarkBox>(
+				controller->show(Box<EditMarkBox>(
 					tr::ayu_DeletedMarkText(),
 					settings->deletedMark(),
-					QString("🧹"),
+					u"🧹"_q,
 					[=](const QString &value) {
 						AyuSettings::getInstance().setDeletedMark(value);
-					});
-				Ui::show(std::move(box));
+					}));
 			},
 		});
 
@@ -183,14 +204,13 @@ void BuildMarks(
 			.st = &st::settingsButtonNoIcon,
 			.label = AyuSettings::getInstance().editedMarkValue(),
 			.onClick = [=] {
-				auto box = Box<EditMarkBox>(
+				controller->show(Box<EditMarkBox>(
 					tr::ayu_EditedMarkText(),
 					settings->editedMark(),
 					tr::lng_edited(tr::now),
 					[=](const QString &value) {
 						AyuSettings::getInstance().setEditedMark(value);
-					});
-				Ui::show(std::move(box));
+					}));
 			},
 		});
 	}, AyuSettings::getInstance().replaceBottomInfoWithIconsValue()
@@ -201,6 +221,12 @@ void BuildMarks(
 		.title = tr::ayu_RemoveMessageTail(),
 		.getter = &AyuSettings::removeMessageTail,
 		.setter = &AyuSettings::setRemoveMessageTail,
+	});
+	ayu.addSettingToggle({
+		.id = u"ayu/showForwardsCount"_q,
+		.title = tr::ayu_ShowForwardsCount(),
+		.getter = &AyuSettings::showForwardsCount,
+		.setter = &AyuSettings::setShowForwardsCount,
 	});
 
 	ayu.addSettingToggle({
@@ -236,7 +262,7 @@ void BuildWideMessagesMultiplier(
 		SectionBuilder &builder,
 		AyuSectionBuilder &ayu,
 		std::shared_ptr<PreviewState> previewState) {
-	auto *settings = &AyuSettings::getInstance();
+	const auto settings = &AyuSettings::getInstance();
 
 	constexpr auto kMinSize = 1.00;
 	constexpr auto kStep = 0.05;
@@ -294,7 +320,7 @@ void BuildWideMessagesMultiplier(
 }
 
 void BuildContextMenuElements(SectionBuilder &builder, AyuSectionBuilder &ayu) {
-	auto *settings = &AyuSettings::getInstance();
+	const auto settings = &AyuSettings::getInstance();
 
 	builder.addSubsectionTitle(tr::ayu_ContextMenuElementsHeader());
 
@@ -310,7 +336,8 @@ void BuildContextMenuElements(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.boxTitle = tr::ayu_SettingsContextMenuTitle(),
 		.initialSelection = static_cast<int>(settings->showReactionsPanelInContextMenu()),
 		.options = options,
-		.setter = [](int i) { AyuSettings::getInstance().setShowReactionsPanelInContextMenu(static_cast<ContextMenuVisibility>(i)); },
+		.setter = SetContextMenuVisibility(
+			&AyuSettings::setShowReactionsPanelInContextMenu),
 		.icon = { &st::menuIconReactions },
 	});
 	ayu.addChooseButton({
@@ -319,7 +346,8 @@ void BuildContextMenuElements(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.boxTitle = tr::ayu_SettingsContextMenuTitle(),
 		.initialSelection = static_cast<int>(settings->showViewsPanelInContextMenu()),
 		.options = options,
-		.setter = [](int i) { AyuSettings::getInstance().setShowViewsPanelInContextMenu(static_cast<ContextMenuVisibility>(i)); },
+		.setter = SetContextMenuVisibility(
+			&AyuSettings::setShowViewsPanelInContextMenu),
 		.icon = { &st::menuIconShowInChat },
 	});
 	ayu.addChooseButton({
@@ -328,7 +356,8 @@ void BuildContextMenuElements(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.boxTitle = tr::ayu_SettingsContextMenuTitle(),
 		.initialSelection = static_cast<int>(settings->showHideMessageInContextMenu()),
 		.options = options,
-		.setter = [](int i) { AyuSettings::getInstance().setShowHideMessageInContextMenu(static_cast<ContextMenuVisibility>(i)); },
+		.setter = SetContextMenuVisibility(
+			&AyuSettings::setShowHideMessageInContextMenu),
 		.icon = { &st::menuIconClear },
 	});
 	ayu.addChooseButton({
@@ -337,7 +366,8 @@ void BuildContextMenuElements(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.boxTitle = tr::ayu_SettingsContextMenuTitle(),
 		.initialSelection = static_cast<int>(settings->showUserMessagesInContextMenu()),
 		.options = options,
-		.setter = [](int i) { AyuSettings::getInstance().setShowUserMessagesInContextMenu(static_cast<ContextMenuVisibility>(i)); },
+		.setter = SetContextMenuVisibility(
+			&AyuSettings::setShowUserMessagesInContextMenu),
 		.icon = { &st::menuIconTTL },
 	});
 	ayu.addChooseButton({
@@ -346,7 +376,8 @@ void BuildContextMenuElements(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.boxTitle = tr::ayu_SettingsContextMenuTitle(),
 		.initialSelection = static_cast<int>(settings->showMessageDetailsInContextMenu()),
 		.options = options,
-		.setter = [](int i) { AyuSettings::getInstance().setShowMessageDetailsInContextMenu(static_cast<ContextMenuVisibility>(i)); },
+		.setter = SetContextMenuVisibility(
+			&AyuSettings::setShowMessageDetailsInContextMenu),
 		.icon = { &st::menuIconInfo },
 	});
 	ayu.addChooseButton({
@@ -355,7 +386,8 @@ void BuildContextMenuElements(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.boxTitle = tr::ayu_SettingsContextMenuTitle(),
 		.initialSelection = static_cast<int>(settings->showRepeatMessageInContextMenu()),
 		.options = options,
-		.setter = [](int i) { AyuSettings::getInstance().setShowRepeatMessageInContextMenu(static_cast<ContextMenuVisibility>(i)); },
+		.setter = SetContextMenuVisibility(
+			&AyuSettings::setShowRepeatMessageInContextMenu),
 		.icon = { &st::ayuRepeatMenuIcon },
 	});
 	if (settings->filtersEnabled()) {
@@ -365,7 +397,8 @@ void BuildContextMenuElements(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 			.boxTitle = tr::ayu_SettingsContextMenuTitle(),
 			.initialSelection = static_cast<int>(settings->showAddFilterInContextMenu()),
 			.options = options,
-			.setter = [](int i) { AyuSettings::getInstance().setShowAddFilterInContextMenu(static_cast<ContextMenuVisibility>(i)); },
+			.setter = SetContextMenuVisibility(
+				&AyuSettings::setShowAddFilterInContextMenu),
 			.icon = { &st::menuIconAddToFolder },
 		});
 	}
@@ -461,7 +494,6 @@ const auto kMeta = BuildHelper({
 
 	builder.addSkip();
 	BuildStickersAndEmoji(builder, ayu);
-	BuildRecentStickersLimit(builder, ayu);
 	BuildGroupsAndChannels(builder, ayu);
 	BuildMarks(builder, ayu, previewState);
 	BuildWideMessagesMultiplier(builder, ayu, previewState);
@@ -478,8 +510,8 @@ rpl::producer<QString> AyuChats::title() {
 }
 
 AyuChats::AyuChats(
-	QWidget *parent,
-	not_null<Window::SessionController*> controller)
+		QWidget *parent,
+		not_null<Window::SessionController*> controller)
 : Section(parent, controller) {
 	setupContent();
 }

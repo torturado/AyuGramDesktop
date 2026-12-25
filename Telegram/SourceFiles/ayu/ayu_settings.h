@@ -12,404 +12,24 @@
 #include "rpl/producer.h"
 #include "rpl/variable.h"
 
-namespace AyuSettings {
+#include <map>
+#include <unordered_set>
 
-class AyuGramSettings
-{
-public:
-	AyuGramSettings();
+namespace Main {
+class Session;
+} // namespace Main
 
-	bool sendReadMessages;
-	bool sendReadStories;
-	bool sendOnlinePackets;
-	bool sendUploadProgress;
-	bool sendOfflinePacketAfterOnline;
-
-	bool markReadAfterAction;
-	bool useScheduledMessages;
-	bool sendWithoutSound;
-
-	bool saveDeletedMessages;
-	bool saveMessagesHistory;
-
-	bool saveForBots;
-
-	std::unordered_set<long long> shadowBanIds;
-	bool filtersEnabled;
-	bool filtersEnabledInChats;
-	bool hideFromBlocked;
-
-	bool disableAds;
-	bool disableStories;
-	bool disableCustomBackgrounds;
-	bool showOnlyAddedEmojisAndStickers;
-	bool collapseSimilarChannels;
-	bool hideSimilarChannels;
-
-	double wideMultiplier;
-
-	bool spoofWebviewAsAndroid;
-	bool increaseWebviewHeight;
-	bool increaseWebviewWidth;
-
-	bool materialSwitches;
-	bool removeMessageTail;
-
-	bool disableNotificationsDelay;
-	bool localPremium;
-	bool showChannelReactions;
-	bool showGroupReactions;
-
-	QString appIcon;
-	bool simpleQuotesAndReplies;
-	bool hideFastShare;
-	bool replaceBottomInfoWithIcons;
-	QString deletedMark;
-	QString editedMark;
-	int recentStickersCount;
-
-	int showReactionsPanelInContextMenu;
-	int showViewsPanelInContextMenu;
-	int showHideMessageInContextMenu;
-	int showUserMessagesInContextMenu;
-	int showMessageDetailsInContextMenu;
-	int showRepeatMessageInContextMenu;
-	int showAddFilterInContextMenu;
-
-	bool showAttachButtonInMessageField;
-	bool showCommandsButtonInMessageField;
-	bool showEmojiButtonInMessageField;
-	bool showMicrophoneButtonInMessageField;
-	bool showAutoDeleteButtonInMessageField;
-
-	bool showAttachPopup;
-	bool showEmojiPopup;
-
-	bool showMyProfileInDrawer;
-	bool showBotsInDrawer;
-	bool showNewGroupInDrawer;
-	bool showNewChannelInDrawer;
-	bool showContactsInDrawer;
-	bool showCallsInDrawer;
-	bool showSavedMessagesInDrawer;
-	bool showLReadToggleInDrawer;
-	bool showSReadToggleInDrawer;
-	bool showNightModeToggleInDrawer;
-	bool showGhostToggleInDrawer;
-	bool showStreamerToggleInDrawer;
-
-	bool showGhostToggleInTray;
-	bool showStreamerToggleInTray;
-
-	QString monoFont;
-
-	bool hideNotificationCounters;
-	bool hideNotificationBadge;
-	bool hideAllChatsFolder;
-
-	int channelBottomButton;
-	bool quickAdminShortcuts;
-
-	int showPeerId;
-	bool showMessageSeconds;
-	bool showMessageShot;
-
-	bool stickerConfirmation;
-	bool gifConfirmation;
-	bool voiceConfirmation;
-
-	QString translationProvider;
-
-	bool adaptiveCoverColor;
-
-	bool crashReporting;
-
-	// Local automation API (127.0.0.1 only).
-	bool localApiEnabled;
-	int localApiPort;
-	QString localApiKey;
+enum class PeerIdDisplay {
+	Hidden = 0,
+	TelegramApi = 1,
+	BotApi = 2,
 };
-
-
-void set_ghostModeEnabled(bool val);
-
-void set_markReadAfterAction(bool val);
-void set_useScheduledMessages(bool val);
-void set_sendWithoutSound(bool val);
-
-void set_saveDeletedMessages(bool val);
-void set_saveMessagesHistory(bool val);
-
-void set_saveForBots(bool val);
-
-void set_filtersEnabled(bool val);
-void set_filtersEnabledInChats(bool val);
-void set_hideFromBlocked(bool val);
-
-void set_disableAds(bool val);
-void set_disableStories(bool val);
-void set_disableCustomBackgrounds(bool val);
-void set_showOnlyAddedEmojisAndStickers(bool val);
-void set_collapseSimilarChannels(bool val);
-void set_hideSimilarChannels(bool val);
-
-void set_wideMultiplier(double val);
-
-void set_spoofWebviewAsAndroid(bool val);
-void set_increaseWebviewHeight(bool val);
-void set_increaseWebviewWidth(bool val);
-
-void set_materialSwitches(bool val);
-void set_removeMessageTail(bool val);
-
-void set_disableNotificationsDelay(bool val);
-void set_localPremium(bool val);
-void set_hideChannelReactions(bool val);
-void set_hideGroupReactions(bool val);
-
-void set_appIcon(const QString &val);
-void set_simpleQuotesAndReplies(bool val);
-void set_hideFastShare(bool val);
-void set_replaceBottomInfoWithIcons(bool val);
-void set_deletedMark(const QString &val);
-void set_editedMark(const QString &val);
-void set_recentStickersCount(int val);
-
-void set_showReactionsPanelInContextMenu(int val);
-void set_showViewsPanelInContextMenu(int val);
-void set_showHideMessageInContextMenu(int val);
-void set_showUserMessagesInContextMenu(int val);
-void set_showMessageDetailsInContextMenu(int val);
-void set_showRepeatMessageInContextMenu(int val);
-void set_showAddFilterInContextMenu(int val);
-
-void set_showAttachButtonInMessageField(bool val);
-void set_showCommandsButtonInMessageField(bool val);
-void set_showEmojiButtonInMessageField(bool val);
-void set_showMicrophoneButtonInMessageField(bool val);
-void set_showAutoDeleteButtonInMessageField(bool val);
-
-void set_showAttachPopup(bool val);
-void set_showEmojiPopup(bool val);
-
-void set_showMyProfileInDrawer(bool val);
-void set_showBotsInDrawer(bool val);
-void set_showNewGroupInDrawer(bool val);
-void set_showNewChannelInDrawer(bool val);
-void set_showContactsInDrawer(bool val);
-void set_showCallsInDrawer(bool val);
-void set_showSavedMessagesInDrawer(bool val);
-void set_showLReadToggleInDrawer(bool val);
-void set_showSReadToggleInDrawer(bool val);
-void set_showNightModeToggleInDrawer(bool val);
-void set_showGhostToggleInDrawer(bool val);
-void set_showStreamerToggleInDrawer(bool val);
-
-void set_showGhostToggleInTray(bool val);
-void set_showStreamerToggleInTray(bool val);
-
-void set_monoFont(const QString &val);
-
-void set_hideNotificationCounters(bool val);
-void set_hideNotificationBadge(bool val);
-void set_hideAllChatsFolder(bool val);
-
-void set_channelBottomButton(int val);
-void set_quickAdminShortcuts(bool val);
-
-void set_showPeerId(int val);
-void set_showMessageSeconds(bool val);
-void set_showMessageShot(bool val);
-
-void set_stickerConfirmation(bool val);
-void set_gifConfirmation(bool val);
-void set_voiceConfirmation(bool val);
-
-void set_translationProvider(const QString &val);
-
-void set_adaptiveCoverColor(bool val);
-
-void set_crashReporting(bool val);
-
-inline void to_json(nlohmann::json &nlohmann_json_j, const AyuGramSettings &nlohmann_json_t) {
-	NLOHMANN_JSON_TO(sendReadMessages)
-	NLOHMANN_JSON_TO(sendReadStories)
-	NLOHMANN_JSON_TO(sendOnlinePackets)
-	NLOHMANN_JSON_TO(sendUploadProgress)
-	NLOHMANN_JSON_TO(sendOfflinePacketAfterOnline)
-	NLOHMANN_JSON_TO(markReadAfterAction)
-	NLOHMANN_JSON_TO(useScheduledMessages)
-	NLOHMANN_JSON_TO(sendWithoutSound)
-	NLOHMANN_JSON_TO(saveDeletedMessages)
-	NLOHMANN_JSON_TO(saveMessagesHistory)
-	NLOHMANN_JSON_TO(saveForBots)
-	NLOHMANN_JSON_TO(shadowBanIds)
-	NLOHMANN_JSON_TO(filtersEnabled)
-	NLOHMANN_JSON_TO(filtersEnabledInChats)
-	NLOHMANN_JSON_TO(hideFromBlocked)
-	NLOHMANN_JSON_TO(disableAds)
-	NLOHMANN_JSON_TO(disableStories)
-	NLOHMANN_JSON_TO(disableCustomBackgrounds)
-	NLOHMANN_JSON_TO(showOnlyAddedEmojisAndStickers)
-	NLOHMANN_JSON_TO(collapseSimilarChannels)
-	NLOHMANN_JSON_TO(hideSimilarChannels)
-	NLOHMANN_JSON_TO(wideMultiplier)
-	NLOHMANN_JSON_TO(spoofWebviewAsAndroid)
-	NLOHMANN_JSON_TO(increaseWebviewHeight)
-	NLOHMANN_JSON_TO(increaseWebviewWidth)
-	NLOHMANN_JSON_TO(materialSwitches)
-	NLOHMANN_JSON_TO(removeMessageTail)
-	NLOHMANN_JSON_TO(disableNotificationsDelay)
-	NLOHMANN_JSON_TO(localPremium)
-	NLOHMANN_JSON_TO(appIcon)
-	NLOHMANN_JSON_TO(simpleQuotesAndReplies)
-	NLOHMANN_JSON_TO(hideFastShare)
-	NLOHMANN_JSON_TO(replaceBottomInfoWithIcons)
-	NLOHMANN_JSON_TO(deletedMark)
-	NLOHMANN_JSON_TO(editedMark)
-	NLOHMANN_JSON_TO(recentStickersCount)
-	NLOHMANN_JSON_TO(showReactionsPanelInContextMenu)
-	NLOHMANN_JSON_TO(showViewsPanelInContextMenu)
-	NLOHMANN_JSON_TO(showHideMessageInContextMenu)
-	NLOHMANN_JSON_TO(showUserMessagesInContextMenu)
-	NLOHMANN_JSON_TO(showMessageDetailsInContextMenu)
-	NLOHMANN_JSON_TO(showRepeatMessageInContextMenu)
-	NLOHMANN_JSON_TO(showAddFilterInContextMenu)
-	NLOHMANN_JSON_TO(showAttachButtonInMessageField)
-	NLOHMANN_JSON_TO(showCommandsButtonInMessageField)
-	NLOHMANN_JSON_TO(showEmojiButtonInMessageField)
-	NLOHMANN_JSON_TO(showMicrophoneButtonInMessageField)
-	NLOHMANN_JSON_TO(showAutoDeleteButtonInMessageField)
-	NLOHMANN_JSON_TO(showAttachPopup)
-	NLOHMANN_JSON_TO(showEmojiPopup)
-	NLOHMANN_JSON_TO(showMyProfileInDrawer)
-	NLOHMANN_JSON_TO(showBotsInDrawer)
-	NLOHMANN_JSON_TO(showNewGroupInDrawer)
-	NLOHMANN_JSON_TO(showNewChannelInDrawer)
-	NLOHMANN_JSON_TO(showContactsInDrawer)
-	NLOHMANN_JSON_TO(showCallsInDrawer)
-	NLOHMANN_JSON_TO(showSavedMessagesInDrawer)
-	NLOHMANN_JSON_TO(showLReadToggleInDrawer)
-	NLOHMANN_JSON_TO(showSReadToggleInDrawer)
-	NLOHMANN_JSON_TO(showNightModeToggleInDrawer)
-	NLOHMANN_JSON_TO(showGhostToggleInDrawer)
-	NLOHMANN_JSON_TO(showStreamerToggleInDrawer)
-	NLOHMANN_JSON_TO(showGhostToggleInTray)
-	NLOHMANN_JSON_TO(showStreamerToggleInTray)
-	NLOHMANN_JSON_TO(monoFont)
-	NLOHMANN_JSON_TO(showChannelReactions)
-	NLOHMANN_JSON_TO(showGroupReactions)
-	NLOHMANN_JSON_TO(hideNotificationCounters)
-	NLOHMANN_JSON_TO(hideNotificationBadge)
-	NLOHMANN_JSON_TO(hideAllChatsFolder)
-	NLOHMANN_JSON_TO(channelBottomButton)
-	NLOHMANN_JSON_TO(quickAdminShortcuts)
-	NLOHMANN_JSON_TO(showPeerId)
-	NLOHMANN_JSON_TO(showMessageSeconds)
-	NLOHMANN_JSON_TO(showMessageShot)
-	NLOHMANN_JSON_TO(stickerConfirmation)
-	NLOHMANN_JSON_TO(gifConfirmation)
-	NLOHMANN_JSON_TO(voiceConfirmation)
-	NLOHMANN_JSON_TO(translationProvider)
-	NLOHMANN_JSON_TO(adaptiveCoverColor)
-	NLOHMANN_JSON_TO(crashReporting)
-	NLOHMANN_JSON_TO(localApiEnabled)
-	NLOHMANN_JSON_TO(localApiPort)
-	NLOHMANN_JSON_TO(localApiKey)
-}
-
-inline void from_json(const nlohmann::json &nlohmann_json_j, AyuGramSettings &nlohmann_json_t) {
-	const AyuGramSettings nlohmann_json_default_obj{};
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(sendReadMessages)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(sendReadStories)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(sendOnlinePackets)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(sendUploadProgress)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(sendOfflinePacketAfterOnline)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(markReadAfterAction)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(useScheduledMessages)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(sendWithoutSound)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(saveDeletedMessages)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(saveMessagesHistory)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(saveForBots)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(filtersEnabled)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(filtersEnabledInChats)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(shadowBanIds)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(hideFromBlocked)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(disableAds)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(disableStories)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(disableCustomBackgrounds)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showOnlyAddedEmojisAndStickers)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(collapseSimilarChannels)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(hideSimilarChannels)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(wideMultiplier)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(spoofWebviewAsAndroid)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(increaseWebviewHeight)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(increaseWebviewWidth)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(materialSwitches)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(removeMessageTail)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(disableNotificationsDelay)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(localPremium)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(appIcon)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(simpleQuotesAndReplies)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(hideFastShare)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(replaceBottomInfoWithIcons)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(deletedMark)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(editedMark)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(recentStickersCount)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showReactionsPanelInContextMenu)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showViewsPanelInContextMenu)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showHideMessageInContextMenu)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showUserMessagesInContextMenu)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showMessageDetailsInContextMenu)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showRepeatMessageInContextMenu)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showAddFilterInContextMenu)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showAttachButtonInMessageField)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showCommandsButtonInMessageField)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showEmojiButtonInMessageField)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showMicrophoneButtonInMessageField)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showAutoDeleteButtonInMessageField)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showAttachPopup)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showEmojiPopup)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showMyProfileInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showBotsInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showNewGroupInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showNewChannelInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showContactsInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showCallsInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showSavedMessagesInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showLReadToggleInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showSReadToggleInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showNightModeToggleInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showGhostToggleInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showStreamerToggleInDrawer)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showGhostToggleInTray)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showStreamerToggleInTray)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(monoFont)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showChannelReactions)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showGroupReactions)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(hideNotificationCounters)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(hideNotificationBadge)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(hideAllChatsFolder)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(channelBottomButton)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(quickAdminShortcuts)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showPeerId)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showMessageSeconds)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(showMessageShot)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(stickerConfirmation)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(gifConfirmation)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(voiceConfirmation)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(translationProvider)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(adaptiveCoverColor)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(crashReporting)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(localApiEnabled)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(localApiPort)
-	NLOHMANN_JSON_FROM_WITH_DEFAULT(localApiKey)
-}
 
 enum class ChannelBottomButton {
 	Hidden = 0,
 	MuteUnmute = 1,
 	DiscussWithFallback = 2,
+	AddToNews = 3,
 };
 
 enum class ContextMenuVisibility {
@@ -423,6 +43,13 @@ enum class TranslationProvider {
 	Google = 1,
 	Yandex = 2,
 	Native = 3,
+	Microsoft = 4,
+};
+
+enum class SendWithoutSoundOption {
+	Never = 0,
+	InGhostMode = 1,
+	Always = 2,
 };
 
 NLOHMANN_JSON_SERIALIZE_ENUM(PeerIdDisplay, {
@@ -435,6 +62,7 @@ NLOHMANN_JSON_SERIALIZE_ENUM(ChannelBottomButton, {
 	{ChannelBottomButton::Hidden, 0},
 	{ChannelBottomButton::MuteUnmute, 1},
 	{ChannelBottomButton::DiscussWithFallback, 2},
+	{ChannelBottomButton::AddToNews, 3},
 })
 
 NLOHMANN_JSON_SERIALIZE_ENUM(ContextMenuVisibility, {
@@ -448,6 +76,13 @@ NLOHMANN_JSON_SERIALIZE_ENUM(TranslationProvider, {
 	{TranslationProvider::Google, "google"},
 	{TranslationProvider::Yandex, "yandex"},
 	{TranslationProvider::Native, "native"},
+	{TranslationProvider::Microsoft, "microsoft"},
+})
+
+NLOHMANN_JSON_SERIALIZE_ENUM(SendWithoutSoundOption, {
+	{SendWithoutSoundOption::Never, 0},
+	{SendWithoutSoundOption::InGhostMode, 1},
+	{SendWithoutSoundOption::Always, 2},
 })
 
 class GhostModeAccountSettings {
@@ -461,7 +96,9 @@ public:
 	[[nodiscard]] bool sendOfflinePacketAfterOnline() const { return _sendOfflinePacketAfterOnline.current(); }
 	[[nodiscard]] bool markReadAfterAction() const { return _markReadAfterAction.current(); }
 	[[nodiscard]] bool useScheduledMessages() const { return _useScheduledMessages.current(); }
-	[[nodiscard]] bool sendWithoutSound() const { return _sendWithoutSound.current(); }
+	[[nodiscard]] SendWithoutSoundOption sendWithoutSound() const { return _sendWithoutSound.current(); }
+	[[nodiscard]] bool shouldSendWithoutSound() const;
+	[[nodiscard]] bool suggestGhostModeBeforeViewingStory() const { return _suggestGhostModeBeforeViewingStory.current(); }
 	[[nodiscard]] bool isGhostModeActive() const { return _ghostModeActive.current(); }
 	[[nodiscard]] bool isUseScheduledMessages() const { return isGhostModeActive() && useScheduledMessages(); }
 
@@ -478,7 +115,8 @@ public:
 	void setSendOfflinePacketAfterOnline(bool val);
 	void setMarkReadAfterAction(bool val);
 	void setUseScheduledMessages(bool val);
-	void setSendWithoutSound(bool val);
+	void setSendWithoutSound(SendWithoutSoundOption val);
+	void setSuggestGhostModeBeforeViewingStory(bool val);
 	void setGhostModeEnabled(bool val);
 
 	void setSendReadMessagesLocked(bool val);
@@ -501,8 +139,10 @@ public:
 	[[nodiscard]] rpl::producer<bool> markReadAfterActionChanges() const { return _markReadAfterAction.changes(); }
 	[[nodiscard]] rpl::producer<bool> useScheduledMessagesValue() const { return _useScheduledMessages.value(); }
 	[[nodiscard]] rpl::producer<bool> useScheduledMessagesChanges() const { return _useScheduledMessages.changes(); }
-	[[nodiscard]] rpl::producer<bool> sendWithoutSoundValue() const { return _sendWithoutSound.value(); }
-	[[nodiscard]] rpl::producer<bool> sendWithoutSoundChanges() const { return _sendWithoutSound.changes(); }
+	[[nodiscard]] rpl::producer<SendWithoutSoundOption> sendWithoutSoundValue() const { return _sendWithoutSound.value(); }
+	[[nodiscard]] rpl::producer<SendWithoutSoundOption> sendWithoutSoundChanges() const { return _sendWithoutSound.changes(); }
+	[[nodiscard]] rpl::producer<bool> suggestGhostModeBeforeViewingStoryValue() const { return _suggestGhostModeBeforeViewingStory.value(); }
+	[[nodiscard]] rpl::producer<bool> suggestGhostModeBeforeViewingStoryChanges() const { return _suggestGhostModeBeforeViewingStory.changes(); }
 	[[nodiscard]] rpl::producer<bool> ghostModeActiveValue() const { return _ghostModeActive.value(); }
 	[[nodiscard]] rpl::producer<bool> ghostModeActiveChanges() const { return _ghostModeActive.changes(); }
 
@@ -530,7 +170,8 @@ private:
 	rpl::variable<bool> _sendOfflinePacketAfterOnline = false;
 	rpl::variable<bool> _markReadAfterAction = true;
 	rpl::variable<bool> _useScheduledMessages = false;
-	rpl::variable<bool> _sendWithoutSound = false;
+	rpl::variable<SendWithoutSoundOption> _sendWithoutSound = SendWithoutSoundOption::Never;
+	rpl::variable<bool> _suggestGhostModeBeforeViewingStory = true;
 	rpl::variable<bool> _ghostModeActive = false;
 
 	rpl::variable<bool> _sendReadMessagesLocked = false;
@@ -538,6 +179,7 @@ private:
 	rpl::variable<bool> _sendOnlinePacketsLocked = false;
 	rpl::variable<bool> _sendUploadProgressLocked = false;
 	rpl::variable<bool> _sendOfflinePacketAfterOnlineLocked = false;
+
 };
 
 void to_json(nlohmann::json &j, const GhostModeAccountSettings &s);
@@ -548,6 +190,7 @@ public:
 	[[nodiscard]] bool showBackground() const { return _showBackground.current(); }
 	[[nodiscard]] bool showDate() const { return _showDate.current(); }
 	[[nodiscard]] bool showReactions() const { return _showReactions.current(); }
+	[[nodiscard]] bool showHeaderDecorations() const { return _showHeaderDecorations.current(); }
 	[[nodiscard]] bool showColorfulReplies() const { return _showColorfulReplies.current(); }
 	[[nodiscard]] bool revealSpoilers() const { return _revealSpoilers.current(); }
 	[[nodiscard]] int embeddedThemeType() const { return _embeddedThemeType.current(); }
@@ -561,11 +204,17 @@ public:
 	void setShowBackground(bool val);
 	void setShowDate(bool val);
 	void setShowReactions(bool val);
+	void setShowHeaderDecorations(bool val);
 	void setShowColorfulReplies(bool val);
 	void setRevealSpoilers(bool val);
 
 	void setEmbeddedTheme(int type, uint32 accentColor = 0);
-	void setCloudTheme(uint64 accountId, uint64 id, uint64 accessHash, uint64 documentId, const QString &title);
+	void setCloudTheme(
+		uint64 accountId,
+		uint64 id,
+		uint64 accessHash,
+		uint64 documentId,
+		const QString &title);
 	void clearTheme();
 
 	friend void to_json(nlohmann::json &j, const MessageShotSettings &s);
@@ -573,12 +222,14 @@ public:
 
 private:
 	friend class AyuSettings;
+
 	[[nodiscard]] bool isCloudThemeEmpty() const;
 	void clearCloudThemeData();
 
 	rpl::variable<bool> _showBackground = true;
 	rpl::variable<bool> _showDate = false;
 	rpl::variable<bool> _showReactions = false;
+	rpl::variable<bool> _showHeaderDecorations = true;
 	rpl::variable<bool> _showColorfulReplies = true;
 	rpl::variable<bool> _revealSpoilers = true;
 
@@ -648,6 +299,7 @@ public:
 	[[nodiscard]] bool increaseWebviewWidth() const { return _increaseWebviewWidth.current(); }
 	[[nodiscard]] bool materialSwitches() const { return _materialSwitches.current(); }
 	[[nodiscard]] bool removeMessageTail() const { return _removeMessageTail.current(); }
+	[[nodiscard]] bool showForwardsCount() const { return _showForwardsCount.current(); }
 	[[nodiscard]] bool disableNotificationsDelay() const { return _disableNotificationsDelay.current(); }
 	[[nodiscard]] bool localPremium() const { return _localPremium.current(); }
 	[[nodiscard]] bool showChannelReactions() const { return _showChannelReactions.current(); }
@@ -659,7 +311,7 @@ public:
 	[[nodiscard]] bool replaceBottomInfoWithIcons() const { return _replaceBottomInfoWithIcons.current(); }
 	[[nodiscard]] const QString &deletedMark() const { return _deletedMark.current(); }
 	[[nodiscard]] const QString &editedMark() const { return _editedMark.current(); }
-	[[nodiscard]] int recentStickersCount() const { return _recentStickersCount.current(); }
+	[[nodiscard]] bool unlimitedRecentStickers() const { return _unlimitedRecentStickers.current(); }
 	[[nodiscard]] ContextMenuVisibility showReactionsPanelInContextMenu() const { return _showReactionsPanelInContextMenu.current(); }
 	[[nodiscard]] ContextMenuVisibility showViewsPanelInContextMenu() const { return _showViewsPanelInContextMenu.current(); }
 	[[nodiscard]] ContextMenuVisibility showHideMessageInContextMenu() const { return _showHideMessageInContextMenu.current(); }
@@ -685,6 +337,8 @@ public:
 	[[nodiscard]] bool showSavedMessagesInDrawer() const { return _showSavedMessagesInDrawer.current(); }
 	[[nodiscard]] bool showLReadToggleInDrawer() const { return _showLReadToggleInDrawer.current(); }
 	[[nodiscard]] bool showSReadToggleInDrawer() const { return _showSReadToggleInDrawer.current(); }
+	[[nodiscard]] bool showMoneyInDrawer() const { return _showMoneyInDrawer.current(); }
+	[[nodiscard]] bool showNewsInDrawer() const { return _showNewsInDrawer.current(); }
 	[[nodiscard]] bool showNightModeToggleInDrawer() const { return _showNightModeToggleInDrawer.current(); }
 	[[nodiscard]] bool showGhostToggleInDrawer() const { return _showGhostToggleInDrawer.current(); }
 	[[nodiscard]] bool showStreamerToggleInDrawer() const { return _showStreamerToggleInDrawer.current(); }
@@ -696,6 +350,8 @@ public:
 	[[nodiscard]] bool hideAllChatsFolder() const { return _hideAllChatsFolder.current(); }
 	[[nodiscard]] ChannelBottomButton channelBottomButton() const { return _channelBottomButton.current(); }
 	[[nodiscard]] bool quickAdminShortcuts() const { return _quickAdminShortcuts.current(); }
+	[[nodiscard]] bool disableGreetingSticker() const { return _disableGreetingSticker.current(); }
+	[[nodiscard]] bool autoRunWidgets() const { return _autoRunWidgets.current(); }
 	[[nodiscard]] PeerIdDisplay showPeerId() const { return _showPeerId.current(); }
 	[[nodiscard]] bool showMessageSeconds() const { return _showMessageSeconds.current(); }
 	[[nodiscard]] bool showMessageShot() const { return _showMessageShot.current(); }
@@ -703,12 +359,18 @@ public:
 	[[nodiscard]] bool stickerConfirmation() const { return _stickerConfirmation.current(); }
 	[[nodiscard]] bool gifConfirmation() const { return _gifConfirmation.current(); }
 	[[nodiscard]] bool voiceConfirmation() const { return _voiceConfirmation.current(); }
+	[[nodiscard]] bool roundConfirmation() const { return _roundConfirmation.current(); }
 	[[nodiscard]] TranslationProvider translationProvider() const { return _translationProvider.current(); }
 	[[nodiscard]] bool adaptiveCoverColor() const { return _adaptiveCoverColor.current(); }
 	[[nodiscard]] bool improveLinkPreviews() const { return _improveLinkPreviews.current(); }
 	[[nodiscard]] bool crashReporting() const { return _crashReporting.current(); }
+	[[nodiscard]] bool localApiEnabled() const { return _localApiEnabled.current(); }
+	[[nodiscard]] int localApiPort() const { return _localApiPort.current(); }
+	[[nodiscard]] const QString &localApiKey() const { return _localApiKey.current(); }
+	[[nodiscard]] bool reduceNetworkActivity() const { return _reduceNetworkActivity.current(); }
 	[[nodiscard]] int avatarCorners() const { return _avatarCorners.current(); }
 	[[nodiscard]] bool singleCornerRadius() const { return _singleCornerRadius.current(); }
+	[[nodiscard]] bool streamerMode() const { return _streamerMode.current(); }
 
 	void setSaveDeletedMessages(bool val);
 	void setSaveMessagesHistory(bool val);
@@ -732,6 +394,7 @@ public:
 	void setIncreaseWebviewWidth(bool val);
 	void setMaterialSwitches(bool val);
 	void setRemoveMessageTail(bool val);
+	void setShowForwardsCount(bool val);
 	void setDisableNotificationsDelay(bool val);
 	void setLocalPremium(bool val);
 	void setShowChannelReactions(bool val);
@@ -743,7 +406,7 @@ public:
 	void setReplaceBottomInfoWithIcons(bool val);
 	void setDeletedMark(const QString &val);
 	void setEditedMark(const QString &val);
-	void setRecentStickersCount(int val);
+	void setUnlimitedRecentStickers(bool val);
 	void setShowReactionsPanelInContextMenu(ContextMenuVisibility val);
 	void setShowViewsPanelInContextMenu(ContextMenuVisibility val);
 	void setShowHideMessageInContextMenu(ContextMenuVisibility val);
@@ -769,6 +432,8 @@ public:
 	void setShowSavedMessagesInDrawer(bool val);
 	void setShowLReadToggleInDrawer(bool val);
 	void setShowSReadToggleInDrawer(bool val);
+	void setShowMoneyInDrawer(bool val);
+	void setShowNewsInDrawer(bool val);
 	void setShowNightModeToggleInDrawer(bool val);
 	void setShowGhostToggleInDrawer(bool val);
 	void setShowStreamerToggleInDrawer(bool val);
@@ -780,6 +445,8 @@ public:
 	void setHideAllChatsFolder(bool val);
 	void setChannelBottomButton(ChannelBottomButton val);
 	void setQuickAdminShortcuts(bool val);
+	void setDisableGreetingSticker(bool val);
+	void setAutoRunWidgets(bool val);
 	void setShowPeerId(PeerIdDisplay val);
 	void setShowMessageSeconds(bool val);
 	void setShowMessageShot(bool val);
@@ -787,12 +454,15 @@ public:
 	void setStickerConfirmation(bool val);
 	void setGifConfirmation(bool val);
 	void setVoiceConfirmation(bool val);
+	void setRoundConfirmation(bool val);
 	void setTranslationProvider(TranslationProvider val);
 	void setAdaptiveCoverColor(bool val);
 	void setImproveLinkPreviews(bool val);
 	void setCrashReporting(bool val);
+	void setReduceNetworkActivity(bool val);
 	void setAvatarCorners(int val);
 	void setSingleCornerRadius(bool val);
+	void setStreamerMode(bool val);
 
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeValue() const { return _useGlobalGhostMode.value(); }
 	[[nodiscard]] rpl::producer<bool> useGlobalGhostModeChanges() const { return _useGlobalGhostMode.changes(); }
@@ -840,6 +510,8 @@ public:
 	[[nodiscard]] rpl::producer<bool> materialSwitchesChanges() const { return _materialSwitches.changes(); }
 	[[nodiscard]] rpl::producer<bool> removeMessageTailValue() const { return _removeMessageTail.value(); }
 	[[nodiscard]] rpl::producer<bool> removeMessageTailChanges() const { return _removeMessageTail.changes(); }
+	[[nodiscard]] rpl::producer<bool> showForwardsCountValue() const { return _showForwardsCount.value(); }
+	[[nodiscard]] rpl::producer<bool> showForwardsCountChanges() const { return _showForwardsCount.changes(); }
 	[[nodiscard]] rpl::producer<bool> disableNotificationsDelayValue() const { return _disableNotificationsDelay.value(); }
 	[[nodiscard]] rpl::producer<bool> disableNotificationsDelayChanges() const { return _disableNotificationsDelay.changes(); }
 	[[nodiscard]] rpl::producer<bool> localPremiumValue() const { return _localPremium.value(); }
@@ -862,8 +534,8 @@ public:
 	[[nodiscard]] rpl::producer<QString> deletedMarkChanges() const { return _deletedMark.changes(); }
 	[[nodiscard]] rpl::producer<QString> editedMarkValue() const { return _editedMark.value(); }
 	[[nodiscard]] rpl::producer<QString> editedMarkChanges() const { return _editedMark.changes(); }
-	[[nodiscard]] rpl::producer<int> recentStickersCountValue() const { return _recentStickersCount.value(); }
-	[[nodiscard]] rpl::producer<int> recentStickersCountChanges() const { return _recentStickersCount.changes(); }
+	[[nodiscard]] rpl::producer<bool> unlimitedRecentStickersValue() const { return _unlimitedRecentStickers.value(); }
+	[[nodiscard]] rpl::producer<bool> unlimitedRecentStickersChanges() const { return _unlimitedRecentStickers.changes(); }
 	[[nodiscard]] rpl::producer<ContextMenuVisibility> showReactionsPanelInContextMenuValue() const { return _showReactionsPanelInContextMenu.value(); }
 	[[nodiscard]] rpl::producer<ContextMenuVisibility> showReactionsPanelInContextMenuChanges() const { return _showReactionsPanelInContextMenu.changes(); }
 	[[nodiscard]] rpl::producer<ContextMenuVisibility> showViewsPanelInContextMenuValue() const { return _showViewsPanelInContextMenu.value(); }
@@ -914,6 +586,10 @@ public:
 	[[nodiscard]] rpl::producer<bool> showLReadToggleInDrawerChanges() const { return _showLReadToggleInDrawer.changes(); }
 	[[nodiscard]] rpl::producer<bool> showSReadToggleInDrawerValue() const { return _showSReadToggleInDrawer.value(); }
 	[[nodiscard]] rpl::producer<bool> showSReadToggleInDrawerChanges() const { return _showSReadToggleInDrawer.changes(); }
+	[[nodiscard]] rpl::producer<bool> showMoneyInDrawerValue() const { return _showMoneyInDrawer.value(); }
+	[[nodiscard]] rpl::producer<bool> showMoneyInDrawerChanges() const { return _showMoneyInDrawer.changes(); }
+	[[nodiscard]] rpl::producer<bool> showNewsInDrawerValue() const { return _showNewsInDrawer.value(); }
+	[[nodiscard]] rpl::producer<bool> showNewsInDrawerChanges() const { return _showNewsInDrawer.changes(); }
 	[[nodiscard]] rpl::producer<bool> showNightModeToggleInDrawerValue() const { return _showNightModeToggleInDrawer.value(); }
 	[[nodiscard]] rpl::producer<bool> showNightModeToggleInDrawerChanges() const { return _showNightModeToggleInDrawer.changes(); }
 	[[nodiscard]] rpl::producer<bool> showGhostToggleInDrawerValue() const { return _showGhostToggleInDrawer.value(); }
@@ -936,6 +612,10 @@ public:
 	[[nodiscard]] rpl::producer<ChannelBottomButton> channelBottomButtonChanges() const { return _channelBottomButton.changes(); }
 	[[nodiscard]] rpl::producer<bool> quickAdminShortcutsValue() const { return _quickAdminShortcuts.value(); }
 	[[nodiscard]] rpl::producer<bool> quickAdminShortcutsChanges() const { return _quickAdminShortcuts.changes(); }
+	[[nodiscard]] rpl::producer<bool> disableGreetingStickerValue() const { return _disableGreetingSticker.value(); }
+	[[nodiscard]] rpl::producer<bool> disableGreetingStickerChanges() const { return _disableGreetingSticker.changes(); }
+	[[nodiscard]] rpl::producer<bool> autoRunWidgetsValue() const { return _autoRunWidgets.value(); }
+	[[nodiscard]] rpl::producer<bool> autoRunWidgetsChanges() const { return _autoRunWidgets.changes(); }
 	[[nodiscard]] rpl::producer<PeerIdDisplay> showPeerIdValue() const { return _showPeerId.value(); }
 	[[nodiscard]] rpl::producer<PeerIdDisplay> showPeerIdChanges() const { return _showPeerId.changes(); }
 	[[nodiscard]] rpl::producer<bool> showMessageSecondsValue() const { return _showMessageSeconds.value(); }
@@ -950,6 +630,8 @@ public:
 	[[nodiscard]] rpl::producer<bool> gifConfirmationChanges() const { return _gifConfirmation.changes(); }
 	[[nodiscard]] rpl::producer<bool> voiceConfirmationValue() const { return _voiceConfirmation.value(); }
 	[[nodiscard]] rpl::producer<bool> voiceConfirmationChanges() const { return _voiceConfirmation.changes(); }
+	[[nodiscard]] rpl::producer<bool> roundConfirmationValue() const { return _roundConfirmation.value(); }
+	[[nodiscard]] rpl::producer<bool> roundConfirmationChanges() const { return _roundConfirmation.changes(); }
 	[[nodiscard]] rpl::producer<TranslationProvider> translationProviderValue() const { return _translationProvider.value(); }
 	[[nodiscard]] rpl::producer<TranslationProvider> translationProviderChanges() const { return _translationProvider.changes(); }
 	[[nodiscard]] rpl::producer<bool> adaptiveCoverColorValue() const { return _adaptiveCoverColor.value(); }
@@ -958,10 +640,14 @@ public:
 	[[nodiscard]] rpl::producer<bool> improveLinkPreviewsChanges() const { return _improveLinkPreviews.changes(); }
 	[[nodiscard]] rpl::producer<bool> crashReportingValue() const { return _crashReporting.value(); }
 	[[nodiscard]] rpl::producer<bool> crashReportingChanges() const { return _crashReporting.changes(); }
+	[[nodiscard]] rpl::producer<bool> reduceNetworkActivityValue() const { return _reduceNetworkActivity.value(); }
+	[[nodiscard]] rpl::producer<bool> reduceNetworkActivityChanges() const { return _reduceNetworkActivity.changes(); }
 	[[nodiscard]] rpl::producer<int> avatarCornersValue() const { return _avatarCorners.value(); }
 	[[nodiscard]] rpl::producer<int> avatarCornersChanges() const { return _avatarCorners.changes(); }
 	[[nodiscard]] rpl::producer<bool> singleCornerRadiusValue() const { return _singleCornerRadius.value(); }
 	[[nodiscard]] rpl::producer<bool> singleCornerRadiusChanges() const { return _singleCornerRadius.changes(); }
+	[[nodiscard]] rpl::producer<bool> streamerModeValue() const { return _streamerMode.value(); }
+	[[nodiscard]] rpl::producer<bool> streamerModeChanges() const { return _streamerMode.changes(); }
 
 	friend void to_json(nlohmann::json &j, const AyuSettings &s);
 	friend void from_json(const nlohmann::json &j, AyuSettings &s);
@@ -981,7 +667,7 @@ private:
 	rpl::variable<bool> _semiTransparentDeletedMessages = false;
 	rpl::variable<bool> _disableAds = true;
 	rpl::variable<bool> _disableStories = false;
-	rpl::variable<bool> _disableCustomBackgrounds = true;
+	rpl::variable<bool> _disableCustomBackgrounds = false;
 	rpl::variable<bool> _showOnlyAddedEmojisAndStickers = false;
 	rpl::variable<bool> _collapseSimilarChannels = true;
 	rpl::variable<bool> _hideSimilarChannels = false;
@@ -993,6 +679,7 @@ private:
 	rpl::variable<bool> _increaseWebviewWidth = false;
 	rpl::variable<bool> _materialSwitches = true;
 	rpl::variable<bool> _removeMessageTail = false;
+	rpl::variable<bool> _showForwardsCount = false;
 	rpl::variable<bool> _disableNotificationsDelay = false;
 	rpl::variable<bool> _localPremium = false;
 	rpl::variable<bool> _showChannelReactions = true;
@@ -1004,7 +691,7 @@ private:
 	rpl::variable<bool> _replaceBottomInfoWithIcons = true;
 	rpl::variable<QString> _deletedMark = QString::fromUtf8("🧹");
 	rpl::variable<QString> _editedMark;
-	rpl::variable<int> _recentStickersCount = 100;
+	rpl::variable<bool> _unlimitedRecentStickers = false;
 	rpl::variable<ContextMenuVisibility> _showReactionsPanelInContextMenu = ContextMenuVisibility::Visible;
 	rpl::variable<ContextMenuVisibility> _showViewsPanelInContextMenu = ContextMenuVisibility::Visible;
 	rpl::variable<ContextMenuVisibility> _showHideMessageInContextMenu = ContextMenuVisibility::Hidden;
@@ -1030,6 +717,8 @@ private:
 	rpl::variable<bool> _showSavedMessagesInDrawer = true;
 	rpl::variable<bool> _showLReadToggleInDrawer = false;
 	rpl::variable<bool> _showSReadToggleInDrawer = true;
+	rpl::variable<bool> _showMoneyInDrawer = true;
+	rpl::variable<bool> _showNewsInDrawer = true;
 	rpl::variable<bool> _showNightModeToggleInDrawer = true;
 	rpl::variable<bool> _showGhostToggleInDrawer = true;
 	rpl::variable<bool> _showStreamerToggleInDrawer = false;
@@ -1042,24 +731,33 @@ private:
 	rpl::variable<bool> _hideAllChatsFolder = false;
 	rpl::variable<ChannelBottomButton> _channelBottomButton = ChannelBottomButton::DiscussWithFallback;
 	rpl::variable<bool> _quickAdminShortcuts = true;
+	rpl::variable<bool> _disableGreetingSticker = false;
+	rpl::variable<bool> _autoRunWidgets = false;
 	rpl::variable<PeerIdDisplay> _showPeerId = PeerIdDisplay::BotApi;
 	rpl::variable<bool> _showMessageSeconds = false;
 	rpl::variable<bool> _showMessageShot = true;
-	rpl::variable<bool> _filterZalgo = true;
+	rpl::variable<bool> _filterZalgo = false;
 	rpl::variable<bool> _stickerConfirmation = false;
 	rpl::variable<bool> _gifConfirmation = false;
 	rpl::variable<bool> _voiceConfirmation = false;
+	rpl::variable<bool> _roundConfirmation = false;
 	rpl::variable<TranslationProvider> _translationProvider = TranslationProvider::Telegram;
 	rpl::variable<bool> _adaptiveCoverColor = true;
 	rpl::variable<bool> _improveLinkPreviews = false;
 	rpl::variable<bool> _crashReporting = true;
+	rpl::variable<bool> _localApiEnabled = true;
+	rpl::variable<int> _localApiPort = 8080;
+	rpl::variable<QString> _localApiKey;
+	rpl::variable<bool> _reduceNetworkActivity = false;
 	rpl::variable<int> _avatarCorners = 23;
 	rpl::variable<bool> _singleCornerRadius = false;
+	rpl::variable<bool> _streamerMode = false;
 
 	rpl::variable<bool> _useGlobalGhostMode = true;
 	std::map<uint64, std::unique_ptr<GhostModeAccountSettings>> _ghostAccounts;
 
 	MessageShotSettings _messageShotSettings;
+
 };
 
 void to_json(nlohmann::json &j, const AyuSettings &s);

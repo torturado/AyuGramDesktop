@@ -7,10 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "base/weak_ptr.h"
-#include "base/timer.h"
 #include "base/object_ptr.h"
+#include "base/timer.h"
 #include "base/unique_qptr.h"
+#include "base/weak_ptr.h"
 #include "ui/effects/animations.h"
 #include "ui/effects/gradient.h"
 #include "ui/rp_widget.h"
@@ -101,7 +101,6 @@ private:
 	rpl::variable<bool> _isGroupConnecting = false;
 
 	std::vector<not_null<PeerData*>> _conferenceFirstUsers;
-	int _conferenceUsersCount = 0;
 
 	QBrush _groupBrush;
 	anim::linear_gradients<BarState> _gradients;

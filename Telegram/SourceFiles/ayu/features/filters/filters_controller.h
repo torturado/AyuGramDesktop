@@ -8,24 +8,26 @@
 
 #include "unicode/regex.h"
 
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
-using namespace icu_78;
-
 namespace FiltersController {
 
-bool isEnabled(PeerData *peer);
+bool isEnabled(not_null<PeerData*> peer);
 bool isBlocked(not_null<HistoryItem*> item);
 bool isBlocked(not_null<PeerData*> peer);
 bool filtered(not_null<HistoryItem*> historyItem);
+std::optional<bool> filteredMessagesShown(not_null<PeerData*> peer);
+void toggleFilteredMessagesShown(not_null<PeerData*> peer);
 
 void invalidate(not_null<HistoryItem*> item);
 
 struct ReversiblePattern
 {
-	std::shared_ptr<RegexPattern> pattern;
-	bool reversed;
+	std::shared_ptr<icu::RegexPattern> pattern;
+	bool reversed = false;
 };
 
 struct HashablePattern
@@ -41,9 +43,9 @@ struct HashablePattern
 struct PatternHasher
 {
 	std::size_t operator()(const HashablePattern &p) const {
-		std::string_view view(p.id.data(), p.id.size());
+		const auto view = std::string_view(p.id.data(), p.id.size());
 		return std::hash<std::string_view>{}(view);
 	}
 };
 
-}
+} // namespace FiltersController

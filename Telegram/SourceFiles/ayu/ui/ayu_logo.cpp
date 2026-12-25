@@ -7,40 +7,40 @@
 #include "ayu/ui/ayu_logo.h"
 
 #include "ayu/ayu_settings.h"
-#include "styles/style_ayu_styles.h"
 #include "ui/rect.h"
+
+#include "styles/style_ayu_styles.h"
 
 #include <QSvgRenderer>
 
-static QString LAST_LOADED_NAME;
-static QImage LAST_LOADED;
-static QImage LAST_LOADED_PAD;
-
 namespace AyuAssets {
+namespace {
 
-QString appIcoPath() {
-	return cWorkingDir() + u"tdata/AyuGram.ico"_q;
-}
+constexpr auto kLogoSize = 256;
+constexpr auto kLogoPadding = 12;
 
-void loadAppIco() {
-	const auto &settings = AyuSettings::getInstance();
-	const auto iconPath = appIcoPath();
+QString LastLoadedName;
+QImage LastLoaded;
+QImage LastLoadedPad;
 
-	auto f = QFile(iconPath);
-	if (f.exists()) {
-		f.setPermissions(QFile::WriteOther);
-		f.remove();
-	}
-	f.close();
-	QFile::copy(qsl(":/gui/art/ayu/%1/app_icon.ico").arg(settings.appIcon()), iconPath);
-}
+[[nodiscard]] QImage CreateImage(
+		const QString &name,
+		const QSize resultImageSize,
+		const int padding = 0) {
+	const auto iconSize = resultImageSize.shrunkBy(
+		QMargins(padding, padding, padding, padding));
+	const auto iconRect = QRect(
+		padding,
+		padding,
+		iconSize.width(),
+		iconSize.height());
 
-QImage CreateImage(const QString &name, const QSize resultImageSize, const int padding = 0) {
-	const auto iconSize = resultImageSize.shrunkBy(QMargins(padding, padding, padding, padding));
-
-	const auto pngPath = qsl(":/gui/art/ayu/%1/app.png").arg(name);
+	const auto pngPath = u":/gui/art/ayu/%1/app.png"_q.arg(name);
 	if (QFile::exists(pngPath)) {
-		const auto loaded = QImage(pngPath).scaled(iconSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+		const auto loaded = QImage(pngPath).scaled(
+			iconSize,
+			Qt::KeepAspectRatio,
+			Qt::SmoothTransformation);
 		auto res = QImage(
 			resultImageSize * style::DevicePixelRatio(),
 			QImage::Format_ARGB32_Premultiplied);
@@ -48,12 +48,12 @@ QImage CreateImage(const QString &name, const QSize resultImageSize, const int p
 		res.fill(Qt::transparent);
 		{
 			auto p = QPainter(&res);
-			p.drawImage(QRect(padding, padding, iconSize.width(), iconSize.height()), loaded);
+			p.drawImage(iconRect, loaded);
 		}
 		return res;
 	}
 
-	const auto svgPath = qsl(":/gui/art/ayu/%1/app.svg").arg(name);
+	const auto svgPath = u":/gui/art/ayu/%1/app.svg"_q.arg(name);
 	if (!QFile::exists(svgPath)) {
 		return {};
 	}
@@ -67,12 +67,11 @@ QImage CreateImage(const QString &name, const QSize resultImageSize, const int p
 	{
 		auto p = QPainter(&image);
 
-		QPainterPath path;
+		auto path = QPainterPath();
 		path.addRoundedRect(
-			QRect(padding, padding, iconSize.width(), iconSize.height()),
+			iconRect,
 			iconSize.width() / 2.0f,
-			iconSize.height() / 2.0f
-		);
+			iconSize.height() / 2.0f);
 
 		p.save();
 
@@ -80,38 +79,69 @@ QImage CreateImage(const QString &name, const QSize resultImageSize, const int p
 		p.setClipPath(path);
 		p.setRenderHint(QPainter::Antialiasing, false);
 
-		svg.render(&p, QRect(padding, padding, iconSize.width(), iconSize.height()));
+		svg.render(&p, iconRect);
 
 		p.restore();
 	}
 	return image;
 }
 
-void loadIcons() {
+void LoadIcons() {
 	const auto &settings = AyuSettings::getInstance();
-	if (LAST_LOADED_NAME != settings.appIcon()) {
-		LAST_LOADED_NAME = settings.appIcon();
-		LAST_LOADED = CreateImage(settings.appIcon(), Size(256));
-		LAST_LOADED_PAD = CreateImage(settings.appIcon(), Size(256), 12);
+	if (LastLoadedName != settings.appIcon()) {
+		LastLoadedName = settings.appIcon();
+		LastLoaded = CreateImage(settings.appIcon(), Size(kLogoSize));
+		LastLoadedPad = CreateImage(
+			settings.appIcon(),
+			Size(kLogoSize),
+			kLogoPadding);
 	}
 }
 
+} // namespace
+
+QString appIcoPath() {
+	const auto &settings = AyuSettings::getInstance();
+	return cWorkingDir()
+		+ u"tdata/AyuGram-"_q
+		+ settings.appIcon()
+		+ u".ico"_q;
+}
+
+void loadAppIco() {
+	const auto &settings = AyuSettings::getInstance();
+	const auto iconPath = appIcoPath();
+
+	auto f = QFile(iconPath);
+	if (f.exists()) {
+		f.setPermissions(QFile::WriteOther);
+		f.remove();
+	}
+	f.close();
+	QFile::copy(
+		u":/gui/art/ayu/%1/app_icon.ico"_q.arg(settings.appIcon()),
+		iconPath);
+}
+
 QImage loadPreview(const QString &name) {
-	return CreateImage(name, Size(st::iconPickerIconSize), st::iconPickerImagePadding);
+	return CreateImage(
+		name,
+		Size(st::iconPickerIconSize),
+		st::iconPickerImagePadding);
 }
 
 QString currentAppLogoName() {
-	return LAST_LOADED_NAME;
+	return LastLoadedName;
 }
 
 QImage currentAppLogo() {
-	loadIcons();
-	return LAST_LOADED;
+	LoadIcons();
+	return LastLoaded;
 }
 
 QImage currentAppLogoPad() {
-	loadIcons();
-	return LAST_LOADED_PAD;
+	LoadIcons();
+	return LastLoadedPad;
 }
 
-}
+} // namespace AyuAssets

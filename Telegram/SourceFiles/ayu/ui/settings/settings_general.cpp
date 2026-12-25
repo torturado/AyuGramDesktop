@@ -7,24 +7,25 @@
 #include "ayu/ui/settings/settings_general.h"
 
 #include "lang_auto.h"
-#include "ayu/ayu_settings.h"
 #include "ayu/ui/settings/ayu_builder.h"
 #include "ayu/ui/settings/settings_ayu_utils.h"
 #include "ayu/ui/settings/settings_main.h"
+#include "ayu/ayu_settings.h"
 #include "base/platform/base_platform_info.h"
 #include "core/application.h"
 #include "lang/lang_text_entity.h"
 #include "platform/platform_translate_provider.h"
 #include "settings/settings_builder.h"
 #include "settings/settings_common.h"
-#include "styles/style_menu_icons.h"
-#include "styles/style_settings.h"
 #include "ui/boxes/single_choice_box.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+
+#include "styles/style_menu_icons.h"
+#include "styles/style_settings.h"
 
 namespace Settings {
 
@@ -33,15 +34,18 @@ using namespace AyuBuilder;
 
 namespace {
 
-void BuildTranslator(SectionBuilder &builder, AyuSectionBuilder &ayu) {
-	builder.addSubsectionTitle(tr::lng_translate_settings_subtitle());
+constexpr auto kNativeTranslateAboutDuration = 6 * crl::time(1000);
 
-	auto *settings = &AyuSettings::getInstance();
+void BuildTranslator(SectionBuilder &builder, AyuSectionBuilder &ayu) {
+	builder.addSubsectionTitle(tr::lng_context_translate());
+
+	const auto settings = &AyuSettings::getInstance();
 
 	const auto options = std::vector{
-		std::pair(TranslationProvider::Telegram, QString("Telegram")),
-		std::pair(TranslationProvider::Google, QString("Google")),
-		std::pair(TranslationProvider::Yandex, QString("Yandex")),
+		std::pair(TranslationProvider::Telegram, u"Telegram"_q),
+		std::pair(TranslationProvider::Google, u"Google"_q),
+		std::pair(TranslationProvider::Yandex, u"Yandex"_q),
+		std::pair(TranslationProvider::Microsoft, u"Microsoft"_q),
 	};
 	const auto nativeAvailable = Platform::IsTranslateProviderAvailable();
 	auto availableOptions = options;
@@ -50,11 +54,11 @@ void BuildTranslator(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 			TranslationProvider::Native,
 			[] {
 				if constexpr (Platform::IsMac()) {
-					return QString("macOS");
+					return u"macOS"_q;
 				} else if constexpr (Platform::IsWindows()) {
-					return QString("Windows");
+					return u"Windows"_q;
 				} else {
-					return QString("Linux");
+					return u"Linux"_q;
 				}
 			}()));
 	}
@@ -78,36 +82,37 @@ void BuildTranslator(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		| rpl::map(getIndex)
 		| rpl::map([=](int val) { return availableOptions[val].second; });
 
+	const auto controller = builder.controller();
 	const auto button = builder.addButton({
 		.id = u"ayu/translationProvider"_q,
 		.title = tr::ayu_TranslationProvider(),
 		.st = &st::settingsButtonNoIcon,
 		.label = std::move(currentVal),
 		.onClick = [=] {
-			if (const auto controller = Core::App().activeWindow()->sessionController()) {
-				controller->show(Box(
-						[=](not_null<Ui::GenericBox*> box) {
-							const auto save = [=](int index) {
-								const auto option = availableOptions[index].first;
-								AyuSettings::getInstance().setTranslationProvider(option);
+			controller->show(Box([=](not_null<Ui::GenericBox*> box) {
+				const auto save = [=](int index) {
+					const auto option = availableOptions[index].first;
+					AyuSettings::getInstance().setTranslationProvider(option);
 
-								if constexpr (Platform::IsMac()) {
-									if (option == TranslationProvider::Native) {
-										controller->showToast(Ui::Toast::Config{
-											.text = tr::lng_translate_settings_use_platform_mac_about(tr::now, tr::rich),
-											.duration = 6 * crl::time(1000)
-										});
-									}
-								}
-							};
-							SingleChoiceBox(box, {
-								.title = tr::ayu_TranslationProvider(),
-								.options = optionLabels,
-								.initialSelection = getIndex(settings->translationProvider()),
-								.callback = save,
+					if constexpr (Platform::IsMac()) {
+						if (option == TranslationProvider::Native) {
+							controller->showToast(Ui::Toast::Config{
+								.text = tr::lng_translate_settings_use_platform_mac_about(
+									tr::now,
+									tr::rich),
+								.duration = kNativeTranslateAboutDuration,
 							});
-						}));
-			}
+						}
+					}
+				};
+				SingleChoiceBox(box, {
+					.title = tr::ayu_TranslationProvider(),
+					.options = optionLabels,
+					.initialSelection = getIndex(
+						settings->translationProvider()),
+					.callback = save,
+				});
+			}));
 		},
 	});
 	if (button) {
@@ -116,17 +121,17 @@ void BuildTranslator(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 }
 
 void BuildShowPeerId(SectionBuilder &builder) {
-	auto *settings = &AyuSettings::getInstance();
+	const auto settings = &AyuSettings::getInstance();
 
 	const auto options = std::vector{
-		QString(tr::ayu_SettingsShowID_Hide(tr::now)),
-		QString("Telegram API"),
-		QString("Bot API")
+		tr::ayu_SettingsShowID_Hide(tr::now),
+		u"Telegram API"_q,
+		u"Bot API"_q,
 	};
 
 	auto currentVal = AyuSettings::getInstance().showPeerIdValue()
 		| rpl::map([=](PeerIdDisplay val) {
-			return options[static_cast<int>(val)];
+			return OptionAt(options, static_cast<int>(val));
 		});
 
 	const auto controller = builder.controller();
@@ -155,19 +160,23 @@ void BuildShowPeerId(SectionBuilder &builder) {
 }
 
 void BuildQoLToggles(SectionBuilder &builder, AyuSectionBuilder &ayu) {
-	auto *settings = &AyuSettings::getInstance();
+	const auto settings = &AyuSettings::getInstance();
 
 	BuildTranslator(builder, ayu);
 	ayu.addSectionDivider();
 
 	builder.addSubsectionTitle(tr::ayu_CategoryGeneral());
 
-	ayu.addSettingToggle({
+	const auto controller = builder.controller();
+	ayu.addToggle({
 		.id = u"ayu/disableStories"_q,
 		.altIds = { u"ayu/hideStories"_q },
 		.title = tr::ayu_DisableStories(),
-		.getter = &AyuSettings::disableStories,
-		.setter = &AyuSettings::setDisableStories,
+		.getter = [=] { return settings->disableStories(); },
+		.setter = [=](bool enabled) {
+			AyuSettings::getInstance().setDisableStories(enabled);
+			ShowRestartPrompt(controller);
+		},
 	});
 
 	ayu.addSettingToggle({
@@ -204,7 +213,6 @@ void BuildQoLToggles(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 
 	ayu.addSectionDivider();
 
-	const auto controller = builder.controller();
 	const auto zalgoButton = builder.addButton({
 		.id = u"ayu/filterZalgo"_q,
 		.title = tr::ayu_FilterZalgo(),
@@ -213,16 +221,12 @@ void BuildQoLToggles(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	});
 	if (zalgoButton) {
 		zalgoButton->toggledValue(
-		) | rpl::filter(
-			[=](bool enabled) {
-				return (enabled != settings->filterZalgo());
-			}
-		) | on_next(
-			[=](bool enabled) {
-				AyuSettings::getInstance().setFilterZalgo(enabled);
-				ShowRestartPrompt(controller);
-			},
-			zalgoButton->lifetime());
+		) | rpl::filter([=](bool enabled) {
+			return (enabled != settings->filterZalgo());
+		}) | rpl::on_next([=](bool enabled) {
+			AyuSettings::getInstance().setFilterZalgo(enabled);
+			ShowRestartPrompt(controller);
+		}, zalgoButton->lifetime());
 		ayu.addBetaBadge(zalgoButton);
 	}
 
@@ -231,6 +235,33 @@ void BuildQoLToggles(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.title = tr::ayu_ImproveLinkPreviews(),
 		.getter = &AyuSettings::improveLinkPreviews,
 		.setter = &AyuSettings::setImproveLinkPreviews,
+	});
+	ayu.addCollapsibleToggle({
+		.id = u"ayu/confirmations"_q,
+		.title = tr::ayu_ConfirmationsTitle(),
+		.checkboxes = {
+			NestedEntry{
+				tr::ayu_StickerConfirmation(tr::now),
+				[] { return AyuSettings::getInstance().stickerConfirmation(); },
+				[](bool v) { AyuSettings::getInstance().setStickerConfirmation(v); }
+			},
+			NestedEntry{
+				tr::ayu_GIFConfirmation(tr::now),
+				[] { return AyuSettings::getInstance().gifConfirmation(); },
+				[](bool v) { AyuSettings::getInstance().setGifConfirmation(v); }
+			},
+			NestedEntry{
+				tr::ayu_VoiceConfirmation(tr::now),
+				[] { return AyuSettings::getInstance().voiceConfirmation(); },
+				[](bool v) { AyuSettings::getInstance().setVoiceConfirmation(v); }
+			},
+			NestedEntry{
+				tr::ayu_RoundConfirmation(tr::now),
+				[] { return AyuSettings::getInstance().roundConfirmation(); },
+				[](bool v) { AyuSettings::getInstance().setRoundConfirmation(v); }
+			}
+		},
+		.toggledWhenAll = false,
 	});
 	ayu.addSettingToggle({
 		.id = u"ayu/showMessageSeconds"_q,
@@ -244,7 +275,7 @@ void BuildQoLToggles(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 
 	ayu.addSectionDivider();
 
-	builder.addSubsectionTitle(rpl::single(QString("Webview")));
+	builder.addSubsectionTitle(rpl::single(u"Webview"_q));
 
 	ayu.addSettingToggle({
 		.id = u"ayu/spoofWebviewAsAndroid"_q,
@@ -270,29 +301,6 @@ void BuildQoLToggles(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		},
 		.toggledWhenAll = false,
 	});
-
-	ayu.addSectionDivider();
-
-	builder.addSubsectionTitle(tr::ayu_ConfirmationsTitle());
-
-	ayu.addSettingToggle({
-		.id = u"ayu/stickerConfirmation"_q,
-		.title = tr::ayu_StickerConfirmation(),
-		.getter = &AyuSettings::stickerConfirmation,
-		.setter = &AyuSettings::setStickerConfirmation,
-	});
-	ayu.addSettingToggle({
-		.id = u"ayu/gifConfirmation"_q,
-		.title = tr::ayu_GIFConfirmation(),
-		.getter = &AyuSettings::gifConfirmation,
-		.setter = &AyuSettings::setGifConfirmation,
-	});
-	ayu.addSettingToggle({
-		.id = u"ayu/voiceConfirmation"_q,
-		.title = tr::ayu_VoiceConfirmation(),
-		.getter = &AyuSettings::voiceConfirmation,
-		.setter = &AyuSettings::setVoiceConfirmation,
-	});
 }
 
 const auto kMeta = BuildHelper({
@@ -315,8 +323,8 @@ rpl::producer<QString> AyuGeneral::title() {
 }
 
 AyuGeneral::AyuGeneral(
-	QWidget *parent,
-	not_null<Window::SessionController*> controller)
+		QWidget *parent,
+		not_null<Window::SessionController*> controller)
 : Section(parent, controller) {
 	setupContent();
 }

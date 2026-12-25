@@ -1,8 +1,12 @@
 /out/
+/out-release/
+/out-canary-private/
 Debug/
 Release/
+/tools/release/
 /ThirdParty/
 /Telegram/build/target
+/Telegram/build/ai-machine-tag
 /Telegram/tests/
 /Telegram/gyp/tests/*.test
 /Telegram/out/
@@ -20,6 +24,7 @@ ipch/
 .vs/
 .vscode/
 .cache/
+.cargo/
 compile_commands.json
 
 /Telegram/log.txt
@@ -44,6 +49,8 @@ stage
 /snap/gui/*.png
 /snap/gui/*.desktop
 /snap/plugins/__pycache__
+__pycache__/
+*.pyc
 
 /Telegram/*.user.*
 *.txt.user
@@ -53,6 +60,7 @@ stage
 *.*~
 .idea/
 cmake-build-debug/
+*.qsb
 
 # Local configuration files
 settings.local.json

@@ -7,12 +7,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "mtproto/sender.h"
-#include "ui/rp_widget.h"
-#include "ui/effects/animations.h"
-#include "window/window_lock_widgets.h"
 #include "core/core_cloud_password.h"
 #include "media/player/media_player_float.h"
+#include "mtproto/sender.h"
+#include "ui/effects/animations.h"
+#include "ui/rp_widget.h"
+#include "window/window_lock_widgets.h"
 
 namespace Main {
 class Account;
@@ -51,6 +51,8 @@ enum class EmailStatus {
 struct Data {
 	// Required for the UserpicButton.
 	const not_null<Window::Controller*> controller;
+
+	base::weak_ptr<Main::Account> accountBeforeIntro;
 
 	QString country;
 	QString phone;
@@ -105,7 +107,8 @@ public:
 		QWidget *parent,
 		not_null<Window::Controller*> controller,
 		not_null<Main::Account*> account,
-		EnterPoint point);
+		EnterPoint point,
+		Main::Account *accountBeforeIntro);
 	~Widget();
 
 	void showAnimated(QPixmap oldContentCache, bool back = false);
@@ -165,8 +168,6 @@ private:
 	// FloatDelegate
 	[[nodiscard]] auto floatPlayerDelegate()
 		-> not_null<Media::Player::FloatDelegate*>;
-	[[nodiscard]] auto floatPlayerSectionDelegate()
-		-> not_null<Media::Player::FloatSectionDelegate*>;
 	not_null<Ui::RpWidget*> floatPlayerWidget() override;
 	void floatPlayerToggleGifsPaused(bool paused) override;
 	not_null<Media::Player::FloatSectionDelegate*> floatPlayerGetSection(

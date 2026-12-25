@@ -7,8 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "base/timer.h"
 #include "base/bytes.h"
+#include "base/timer.h"
 #include "webrtc/webrtc_device_resolver.h"
 
 namespace Core {
@@ -68,7 +68,6 @@ private:
 	bool _failed = false;
 	bool _active = false;
 	bool _looping = false;
-	float64 _volume = 1.;
 
 	int64 _samplesCount = 0;
 	int32 _sampleRate = 0;

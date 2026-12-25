@@ -7,24 +7,27 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_document_media.h"
 
+#include "core/application.h"
+#include "core/core_settings.h"
+#include "core/mime_type.h"
 #include "data/data_document.h"
 #include "data/data_document_resolver.h"
-#include "data/data_session.h"
 #include "data/data_file_origin.h"
-#include "media/clip/media_clip_reader.h"
-#include "main/main_session.h"
-#include "main/main_session_settings.h"
+#include "data/data_session.h"
+#include "ffmpeg/ffmpeg_frame_generator.h"
+#include "history/history.h"
+#include "history/history_item.h"
 #include "lottie/lottie_animation.h"
 #include "lottie/lottie_frame_generator.h"
-#include "ffmpeg/ffmpeg_frame_generator.h"
-#include "history/history_item.h"
-#include "history/history.h"
-#include "window/themes/window_theme_preview.h"
-#include "core/core_settings.h"
-#include "core/application.h"
-#include "core/mime_type.h"
+#include "main/main_session.h"
+#include "main/main_session_settings.h"
+#include "media/clip/media_clip_reader.h"
 #include "storage/file_download.h"
 #include "ui/chat/attach/attach_prepare.h"
+#include "ui/image/image_prepare.h"
+#include "ui/image/svg_preview.h"
+#include "ui/rect.h"
+#include "window/themes/window_theme_preview.h"
 
 #include <QtCore/QBuffer>
 #include <QtGui/QImageReader>
@@ -44,6 +47,7 @@ enum class FileType {
 	WallPatternPNG,
 	WallPatternSVG,
 	Theme,
+	SvgImage,
 };
 
 [[nodiscard]] bool MayHaveGoodThumbnail(not_null<DocumentData*> owner) {
@@ -51,6 +55,7 @@ enum class FileType {
 		|| owner->isAnimation()
 		|| owner->isWallPaper()
 		|| owner->isTheme()
+		|| owner->isSvgImage()
 		|| (owner->sticker() && owner->sticker()->isAnimated());
 }
 
@@ -78,11 +83,29 @@ enum class FileType {
 				kWallPaperThumbnailLimit),
 			.gzipSvg = true,
 		}).image;
+	} else if (type == FileType::SvgImage) {
+		if (data.isEmpty() && !path.isEmpty()) {
+			auto file = QFile(path);
+			if (file.open(QIODevice::ReadOnly)) {
+				const auto limit = Ui::SvgPreviewBytesLimit();
+				if (!file.isSequential() && (file.size() > limit)) {
+					return QImage();
+				}
+				data = file.read(limit + 1);
+				if (data.size() > limit) {
+					return QImage();
+				}
+			}
+		}
+		return Ui::RenderSvgPreview(data, Size(kWallPaperThumbnailLimit));
 	}
 	auto buffer = QBuffer(&data);
 	auto file = QFile(path);
 	auto device = data.isEmpty() ? static_cast<QIODevice*>(&file) : &buffer;
 	auto reader = QImageReader(device);
+	if (Images::IsSvgFormat(reader.format())) {
+		return QImage();
+	}
 	const auto size = reader.size();
 	if (!reader.canRead()
 		|| (size.width() * size.height() > kReadAreaLimit)) {
@@ -181,7 +204,7 @@ Image *DocumentMedia::goodThumbnail() const {
 }
 
 void DocumentMedia::setGoodThumbnail(QImage thumbnail) {
-	if (!(_flags & Flag::GoodThumbnailWanted)) {
+	if (!(_flags & Flag::GoodThumbnailWanted) || thumbnail.isNull()) {
 		return;
 	}
 	_goodThumbnail = std::make_unique<Image>(std::move(thumbnail));
@@ -256,7 +279,6 @@ void DocumentMedia::videoThumbnailWanted(Data::FileOrigin origin) {
 
 void DocumentMedia::setVideoThumbnail(QByteArray content) {
 	_videoThumbnailBytes = std::move(content);
-	_videoThumbnailBytes.detach();
 }
 
 void DocumentMedia::checkStickerLarge() {
@@ -285,13 +307,18 @@ void DocumentMedia::checkStickerLarge() {
 void DocumentMedia::automaticLoad(
 		Data::FileOrigin origin,
 		const HistoryItem *item) {
-	if (_owner->status != FileReady || loaded() || _owner->cancelled()) {
+	if (_owner->status != FileReady
+		|| loaded()
+		|| _owner->uploading()
+		|| _owner->cancelled()) {
 		return;
 	} else if (!item && !_owner->sticker() && !_owner->isAnimation()) {
 		return;
 	}
 	const auto toCache = _owner->saveToCache();
-	if (!toCache && !Core::App().canSaveFileWithoutAskingForPath()) {
+	if (!toCache && _owner->forbidsFileSave()) {
+		return;
+	} else if (!toCache && !Core::App().canSaveFileWithoutAskingForPath()) {
 		// We need a filename, but we're supposed to ask user for it.
 		// No automatic download in this case.
 		return;
@@ -302,6 +329,7 @@ void DocumentMedia::automaticLoad(
 		: DocumentFileNameForSave(_owner);
 	const auto shouldLoadFromCloud = (indata.isEmpty()
 		|| Core::DetectNameType(indata) != Core::NameType::Executable)
+		&& Core::DetectNameType(filename) != Core::NameType::Executable
 		&& (item
 			? Data::AutoDownload::Should(
 				_owner->session().settings().autoDownload(),
@@ -313,6 +341,12 @@ void DocumentMedia::automaticLoad(
 	const auto loadFromCloud = shouldLoadFromCloud
 		? LoadFromCloudOrLocal
 		: LoadFromLocalOnly;
+	if (_owner->loading()) {
+		if (loadFromCloud == LoadFromCloudOrLocal) {
+			_owner->permitLoadFromCloud();
+		}
+		return;
+	}
 	_owner->save(
 		origin,
 		filename,
@@ -419,6 +453,8 @@ void DocumentMedia::GenerateGoodThumbnail(
 		? FileType::WallPaper
 		: document->isTheme()
 		? FileType::Theme
+		: document->isSvgImage()
+		? FileType::SvgImage
 		: !document->sticker()
 		? FileType::Video
 		: document->sticker()->isLottie()
@@ -444,7 +480,8 @@ void DocumentMedia::GenerateGoodThumbnail(
 				|| type == FileType::VideoSticker)
 				? "WEBP"
 				: (type == FileType::WallPatternPNG
-					|| type == FileType::WallPatternSVG)
+					|| type == FileType::WallPatternSVG
+					|| type == FileType::SvgImage)
 				? "PNG"
 				: "JPG";
 			result.save(&buffer, format, kGoodThumbQuality);

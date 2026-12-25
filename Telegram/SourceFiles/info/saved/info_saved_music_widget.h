@@ -7,9 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "info/info_content_widget.h"
 #include "info/media/info_media_widget.h"
 #include "info/stories/info_stories_common.h"
+#include "info/info_content_widget.h"
 
 namespace Ui {
 template <typename Widget>
@@ -42,7 +42,6 @@ public:
 
 private:
 	Media::Memento _media;
-	int _addingToAlbumId = 0;
 
 };
 
@@ -71,7 +70,6 @@ private:
 	std::shared_ptr<ContentMemento> doCreateMemento() override;
 
 	MusicInner *_inner = nullptr;
-	bool _shown = false;
 
 };
 
