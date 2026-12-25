@@ -7,8 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_notifications.h"
 
-#include "settings/settings_common_session.h"
-
 #include "api/api_authorizations.h"
 #include "api/api_reactions_notify_settings.h"
 #include "api/api_ringtones.h"
@@ -17,10 +15,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/ringtones_box.h"
 #include "core/application.h"
 #include "core/version.h"
-#include "data/data_chat_filters.h"
-#include "data/data_session.h"
 #include "data/notify/data_notify_settings.h"
 #include "data/notify/data_peer_notify_volume.h"
+#include "data/data_chat_filters.h"
+#include "data/data_session.h"
 #include "lang/lang_keys.h"
 #include "main/main_account.h"
 #include "main/main_domain.h"
@@ -28,28 +26,30 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwindow.h"
 #include "platform/platform_notifications_manager.h"
 #include "platform/platform_specific.h"
-#include "settings/settings_builder.h"
 #include "settings/sections/settings_main.h"
-#include "settings/settings_notifications_common.h"
 #include "settings/sections/settings_notifications_reactions.h"
 #include "settings/sections/settings_notifications_type.h"
+#include "settings/settings_builder.h"
+#include "settings/settings_common_session.h"
+#include "settings/settings_notifications_common.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/chat/chat_theme.h"
 #include "ui/controls/chat_service_checkbox.h"
 #include "ui/effects/animations.h"
-#include "ui/painter.h"
-#include "ui/ui_utility.h"
-#include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/discrete_sliders.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
+#include "ui/painter.h"
+#include "ui/ui_utility.h"
+#include "ui/vertical_list.h"
+#include "window/themes/window_theme.h"
 #include "window/notifications_manager.h"
 #include "window/section_widget.h"
-#include "window/themes/window_theme.h"
 #include "window/window_session_controller.h"
+
 #include "styles/style_background_preview_box.h"
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
@@ -61,6 +61,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_window.h"
 
 #include <QtGui/QGuiApplication>
+#include <QtGui/QPainterPath>
 #include <QtGui/QScreen>
 #include <QSvgRenderer>
 
@@ -379,20 +380,30 @@ void NotificationsCount::paintEvent(QPaintEvent *e) {
 	}
 
 	// support for top center notifications
-	auto sampleLeft = screenRect.x() + screenRect.width() / 2 - st::notificationSampleSize.width() / 2;
+	const auto sampleLeft = screenRect.x()
+		+ screenRect.width() / 2
+		- st::notificationSampleSize.width() / 2;
 	auto sampleTop = screenRect.y() + st::notificationsSampleTopSkip;
-	if (static_cast<int>(_chosenCorner) == 4) {
-		auto count = _oldCount;
-		for (int i = 0; i != kMaxNotificationsCount; ++i) {
-			auto opacity = _sampleOpacities[i].value((i < count) ? 1. : 0.);
-			p.setOpacity(opacity);
-			p.drawPixmapLeft(sampleLeft, sampleTop, width(), _notificationSampleSmall);
-			sampleTop += st::notificationSampleSize.height() + st::notificationsSampleMargin;
+	if (Core::Settings::IsTopCenterCorner(_chosenCorner)) {
+		const auto count = _oldCount;
+		for (auto i = 0; i != kMaxNotificationsCount; ++i) {
+			p.setOpacity(_sampleOpacities[i].value((i < count) ? 1. : 0.));
+			p.drawPixmapLeft(
+				sampleLeft,
+				sampleTop,
+				width(),
+				_notificationSampleSmall);
+			sampleTop += st::notificationSampleSize.height()
+				+ st::notificationsSampleMargin;
 		}
 		p.setOpacity(1.);
 	} else {
 		p.setOpacity(st::notificationSampleOpacity);
-		p.drawPixmapLeft(sampleLeft, sampleTop, width(), _notificationSampleSmall);
+		p.drawPixmapLeft(
+			sampleLeft,
+			sampleTop,
+			width(),
+			_notificationSampleSmall);
 		p.setOpacity(1.);
 	}
 }
@@ -444,14 +455,19 @@ void NotificationsCount::prepareNotificationSampleSmall() {
 	sampleImage.fill(st::notificationBg->c);
 	{
 		Painter p(&sampleImage);
-		PainterHighQualityEnabler hq(p);
+		auto hq = PainterHighQualityEnabler(p);
 
 		p.setPen(Qt::NoPen);
 
 		auto padding = height / 8;
 		auto userpicSize = height - 2 * padding;
 		p.setBrush(st::notificationSampleUserpicFg);
-		AyuUserpic::PaintShape(p, QRectF(style::rtlrect(padding, padding, userpicSize, userpicSize, width)));
+		AyuUserpic::PaintShape(p, QRectF(style::rtlrect(
+			padding,
+			padding,
+			userpicSize,
+			userpicSize,
+			width)));
 
 		auto rowLeft = height;
 		auto rowHeight = padding;
@@ -588,7 +604,7 @@ void NotificationsCount::setOverCorner(ScreenCorner corner) {
 	auto &samples = _cornerSamples[static_cast<int>(_overCorner)];
 	auto samplesAlready = int(samples.size());
 	auto samplesNeeded = _oldCount;
-	auto samplesLeave = qMin(samplesAlready, samplesNeeded);
+	auto samplesLeave = std::min(samplesAlready, samplesNeeded);
 	for (int i = 0; i != samplesLeave; ++i) {
 		samples[i]->showFast();
 	}
@@ -808,11 +824,12 @@ void NotifyPreview::paint(Painter &p, int x, int y) {
 		QSize{ st::notifyPreviewUserpicSize, st::notifyPreviewUserpicSize });
 
 	if (_nameShown) {
+		auto hq = PainterHighQualityEnabler(p);
+		p.save();
 		const auto r = AyuUserpic::ComputeRadiusF(userpic.width());
 		auto clip = QPainterPath();
 		clip.addRoundedRect(QRectF(userpic), r, r);
-		p.save();
-		p.setClipPath(clip);
+		p.setClipPath(clip, Qt::IntersectClip);
 		_userpic.render(&p, QRectF(userpic));
 		p.restore();
 	} else {

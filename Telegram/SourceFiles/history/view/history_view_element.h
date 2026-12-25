@@ -7,10 +7,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
-#include "history/view/history_view_object.h"
-#include "base/runtime_composer.h"
 #include "base/flags.h"
+#include "base/runtime_composer.h"
 #include "base/weak_ptr.h"
+#include "history/view/history_view_object.h"
 #include "ui/userpic_view.h"
 
 // AyuGram includes
@@ -24,12 +24,22 @@ class UserData;
 struct HistoryMessageReply;
 struct PreparedServiceText;
 struct HistoryMessageReplyMarkup;
+class ReplyKeyboard;
+
+namespace Api {
+struct ReadMetricTag;
+} // namespace Api
 
 namespace Data {
 class Thread;
 struct Reaction;
 struct ReactionId;
 } // namespace Data
+
+namespace Iv {
+struct BuiltRichQuote;
+struct RichPageBlocksSlice;
+} // namespace Iv
 
 namespace Window {
 class SessionController;
@@ -40,6 +50,7 @@ class PathShiftGradient;
 struct BubblePattern;
 struct ChatPaintContext;
 struct ChatPaintHighlight;
+struct ChatPaintRichQuote;
 class ChatStyle;
 struct ReactionFlyAnimationArgs;
 class ReactionFlyAnimation;
@@ -65,9 +76,11 @@ enum class InfoDisplayType : char;
 struct StateRequest;
 struct TextState;
 struct MessageSelection;
+class GramReadLine;
 class Media;
 class Reply;
 struct HistoryMessageRichPage;
+struct HighlightYRange;
 
 enum class Context : char {
 	History,
@@ -81,6 +94,8 @@ enum class Context : char {
 	ShortcutMessages,
 	ScheduledTopic,
 	ChatPreview,
+	WelcomeMessages,
+	MediaEditor,
 };
 
 enum class OnlyEmojiAndSpaces : char {
@@ -161,6 +176,9 @@ public:
 		Element *replacing) = 0;
 	virtual QString elementAuthorRank(not_null<const Element*> view) = 0;
 	virtual bool elementHideTopicButton(not_null<const Element*> view) = 0;
+	virtual GramReadLine *elementGramReadLine() = 0;
+	virtual Api::ReadMetricTag elementReadMetricTag(
+		not_null<HistoryItem*> item);
 
 	virtual ~ElementDelegate() {
 	}
@@ -227,6 +245,7 @@ public:
 		Element *replacing) override;
 	QString elementAuthorRank(not_null<const Element*> view) override;
 	bool elementHideTopicButton(not_null<const Element*> view) override;
+	GramReadLine *elementGramReadLine() override;
 
 };
 
@@ -263,6 +282,13 @@ TextSelection UnshiftItemSelection(
 TextSelection ShiftItemSelection(
 	TextSelection selection,
 	const Ui::Text::String &byText);
+[[nodiscard]] std::pair<int64, int64> ApplyModificationsFrom(
+	int64 from,
+	int64 to,
+	const Ui::Text::String &text);
+[[nodiscard]] TextSelection ApplyModificationsFrom(
+	TextSelection result,
+	const Ui::Text::String &text);
 
 QString DateTooltipText(not_null<Element*> view);
 
@@ -387,7 +413,7 @@ struct FakeBotAboutTop : RuntimeComponent<FakeBotAboutTop, Element> {
 };
 
 struct EphemeralBadge : RuntimeComponent<EphemeralBadge, Element> {
-	void init(not_null<const HistoryItem*> item);
+	void init(not_null<const Element*> view);
 
 	Ui::Text::String text;
 	UserData *receiver = nullptr;
@@ -418,7 +444,7 @@ struct SelectedQuote {
 	bool overflown = false;
 
 	explicit operator bool() const {
-		return item && !highlight.quote.empty();
+		return item && (!highlight.quote.empty() || highlight.richQuote);
 	}
 	friend inline bool operator==(SelectedQuote, SelectedQuote) = default;
 };
@@ -460,8 +486,12 @@ public:
 	[[nodiscard]] not_null<HistoryItem*> data() const;
 	[[nodiscard]] not_null<History*> history() const;
 	[[nodiscard]] Media *media() const;
+	[[nodiscard]] bool hasCommentsButton() const;
+	[[nodiscard]] ReplyKeyboard *inlineReplyKeyboard() const;
 	[[nodiscard]] Context context() const;
 	void refreshDataId();
+
+	[[nodiscard]] PeerData *displayFrom() const;
 
 	[[nodiscard]] uint8 colorIndex() const;
 	[[nodiscard]] auto colorCollectible() const
@@ -495,6 +525,7 @@ public:
 
 	[[nodiscard]] bool isTopicRootReply() const;
 
+	[[nodiscard]] bool hidesBottomInfo() const;
 	[[nodiscard]] int skipBlockWidth() const;
 	[[nodiscard]] int skipBlockHeight() const;
 	[[nodiscard]] virtual int infoWidth() const;
@@ -553,6 +584,7 @@ public:
 
 	[[nodiscard]] bool displayForumThreadBar() const;
 	[[nodiscard]] bool isInOneBunchWithPrevious() const;
+	void refreshForumThreadBar(Element *previous, bool enabled);
 
 	virtual void draw(Painter &p, const PaintContext &context) const = 0;
 	[[nodiscard]] virtual PointState pointState(QPoint point) const = 0;
@@ -579,12 +611,22 @@ public:
 	virtual TextForMimeData selectedText(TextSelection selection) const = 0;
 	virtual TextForMimeData selectedText(
 		const MessageSelection &selection) const;
+	[[nodiscard]] Iv::RichPageBlocksSlice selectedRichBlocks(
+		const MessageSelection &selection) const;
+	[[nodiscard]] std::optional<Iv::BuiltRichQuote> selectedRichQuote(
+		const MessageSelection &selection) const;
+	[[nodiscard]] SelectedQuote selectedReplyQuote(
+		const MessageSelection &selection) const;
 	virtual SelectedQuote selectedQuote(
 		TextSelection selection) const = 0;
 	virtual SelectedQuote selectedQuote(
 		const MessageSelection &selection) const;
 	virtual TextSelection selectionFromQuote(
 		const SelectedQuote &quote) const = 0;
+	[[nodiscard]] Ui::ChatPaintRichQuote richSelectionFromQuote(
+		const SelectedQuote &quote) const;
+	[[nodiscard]] virtual HighlightYRange richQuoteHighlightYRange(
+		const Ui::ChatPaintRichQuote &quote) const;
 	[[nodiscard]] virtual TextSelection adjustSelection(
 		TextSelection selection,
 		TextSelectType type) const;
@@ -656,7 +698,8 @@ public:
 	[[nodiscard]] virtual bool toggleSelectionByHandlerClick(
 		const ClickHandlerPtr &handler) const;
 	[[nodiscard]] virtual bool allowTextSelectionByHandler(
-		const ClickHandlerPtr &handler) const;
+		const ClickHandlerPtr &handler,
+		bool fromTouch) const;
 
 	[[nodiscard]] bool usesBubblePattern(const PaintContext &context) const;
 
@@ -664,7 +707,7 @@ public:
 		int top = 0;
 		int height = 0;
 	};
-	[[nodiscard]] virtual VerticalRepaintRange verticalRepaintRange() const;
+	[[nodiscard]] VerticalRepaintRange verticalRepaintRange() const;
 
 	[[nodiscard]] virtual bool isSignedAuthorElided() const;
 
@@ -729,7 +772,6 @@ public:
 		Data::ReactionId,
 		std::unique_ptr<Ui::ReactionFlyAnimation>>;
 
-	void animateUnreadEffect();
 	[[nodiscard]] virtual auto takeEffectAnimation()
 	-> std::unique_ptr<Ui::ReactionFlyAnimation>;
 
@@ -773,6 +815,10 @@ protected:
 		Painter &p,
 		const PaintContext &context,
 		int geometryHeight) const;
+	void paintSwipeReplyIcon(
+		Painter &p,
+		const PaintContext &context,
+		QRect g) const;
 
 	[[nodiscard]] ClickHandlerPtr fromLink() const;
 
@@ -813,6 +859,8 @@ private:
 	// should be cached in a client side flag
 	// HistoryView::Element::Flag::AttachedToPrevious.
 	void recountAttachToPreviousInBlocks();
+
+	void refreshEphemeralBadge();
 
 	[[nodiscard]] bool countIsTopicRootReply() const;
 

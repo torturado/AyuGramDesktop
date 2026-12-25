@@ -9,31 +9,32 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/options.h"
 #include "boxes/sticker_set_box.h"
-#include "history/history.h"
-#include "history/history_item_components.h"
-#include "history/history_item.h"
-#include "history/view/history_view_element.h"
-#include "history/view/history_view_cursor_state.h"
-#include "history/view/media/history_view_media_common.h"
-#include "history/view/media/history_view_sticker_player.h"
-#include "lang/lang_keys.h"
-#include "ui/image/image.h"
-#include "ui/chat/chat_style.h"
-#include "ui/effects/path_shift_gradient.h"
-#include "ui/text/custom_emoji_instance.h"
-#include "ui/emoji_config.h"
-#include "ui/painter.h"
-#include "ui/power_saving.h"
+#include "chat_helpers/stickers_lottie.h"
 #include "core/application.h"
-#include "core/core_settings.h"
 #include "core/click_handler_types.h"
-#include "window/window_session_controller.h"
-#include "data/data_session.h"
+#include "core/core_settings.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_file_click_handler.h"
 #include "data/data_file_origin.h"
-#include "chat_helpers/stickers_lottie.h"
+#include "data/data_session.h"
+#include "history/view/media/history_view_media_common.h"
+#include "history/view/media/history_view_sticker_player.h"
+#include "history/view/history_view_cursor_state.h"
+#include "history/view/history_view_element.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_components.h"
+#include "lang/lang_keys.h"
+#include "ui/chat/chat_style.h"
+#include "ui/effects/path_shift_gradient.h"
+#include "ui/image/image.h"
+#include "ui/text/custom_emoji_instance.h"
+#include "ui/emoji_config.h"
+#include "ui/painter.h"
+#include "ui/power_saving.h"
+#include "window/window_session_controller.h"
+
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h"
@@ -222,11 +223,6 @@ QSize Sticker::PremiumEffectSize(not_null<DocumentData*> document) {
 	return Size(document) * kPremiumMultiplier;
 }
 
-QSize Sticker::UsualPremiumEffectSize() {
-	return DownscaledSize({ kMaxSizeFixed, kMaxSizeFixed }, Size())
-		* kPremiumMultiplier;
-}
-
 QSize Sticker::EmojiEffectSize() {
 	return EmojiSize() * kEmojiMultiplier;
 }
@@ -361,7 +357,9 @@ void Sticker::paintAnimationFrame(
 			base::duplicate(image),
 			context.st->msgStickerOverlay()->c)
 		: image;
-	prepared = Images::Round(std::move(prepared), MediaRoundingMask(rounding));
+	prepared = Images::Round(
+		std::move(prepared),
+		MediaRoundingMask(rounding));
 	const auto size = prepared.size() / style::DevicePixelRatio();
 	p.drawImage(
 		QRect(
@@ -483,7 +481,9 @@ QPixmap Sticker::paintedPixmap(const PaintContext &context) const {
 		? nullptr
 		: _dataMedia->getStickerLarge();
 	if (image) {
-		return image->pix(useSize, { .colored = colored, .options = roundOptions });
+		return image->pix(
+			useSize,
+			{ .colored = colored, .options = roundOptions });
 	//
 	// Inline thumbnails can't have alpha channel.
 	//
@@ -492,11 +492,16 @@ QPixmap Sticker::paintedPixmap(const PaintContext &context) const {
 	//		useSize,
 	//		{ .colored = colored, .options = Images::Option::Blur });
 	} else if (good) {
-		return good->pix(useSize, { .colored = colored, .options = roundOptions });
+		return good->pix(
+			useSize,
+			{ .colored = colored, .options = roundOptions });
 	} else if (const auto thumbnail = _dataMedia->thumbnail()) {
 		return thumbnail->pix(
 			useSize,
-			{ .colored = colored, .options = Images::Option::Blur | roundOptions });
+			{
+				.colored = colored,
+				.options = Images::Option::Blur | roundOptions,
+			});
 	}
 	return QPixmap();
 }

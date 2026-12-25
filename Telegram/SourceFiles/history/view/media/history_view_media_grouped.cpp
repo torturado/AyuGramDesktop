@@ -7,25 +7,26 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/media/history_view_media_grouped.h"
 
-#include "history/history_item_components.h"
-#include "history/history_item.h"
-#include "history/history.h"
-#include "history/view/history_view_element.h"
-#include "history/view/history_view_cursor_state.h"
-#include "history/view/history_view_message.h"
 #include "data/data_document.h"
 #include "data/data_media_types.h"
 #include "data/data_session.h"
-#include "storage/storage_shared_media.h"
+#include "history/view/history_view_cursor_state.h"
+#include "history/view/history_view_element.h"
+#include "history/view/history_view_message.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_components.h"
 #include "lang/lang_keys.h"
+#include "layout/layout_selection.h"
 #include "media/streaming/media_streaming_utility.h"
-#include "ui/grouped_layout.h"
+#include "storage/storage_shared_media.h"
 #include "ui/chat/chat_style.h"
 #include "ui/chat/message_bubble.h"
 #include "ui/text/text_options.h"
+#include "ui/grouped_layout.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
-#include "layout/layout_selection.h"
+
 #include "styles/style_chat.h"
 
 // AyuGram includes
@@ -35,6 +36,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace HistoryView {
 namespace {
+
+constexpr auto kDeletedAnimationDuration = crl::time(500);
+constexpr auto kDeletedOpacity = 0.7;
 
 [[nodiscard]] bool IsHostedInstantViewMedia(not_null<const Element*> parent) {
 	return parent->Get<InstantViewMediaRuntime>() != nullptr;
@@ -333,18 +337,11 @@ QRect GroupedMedia::groupItemRect(int index) const {
 	return {};
 }
 
-Media *GroupedMedia::partMediaAt(QPoint point) const {
-	point -= QPoint(0, groupedPadding().top());
-	for (const auto &part : _parts) {
-		if (part.geometry.contains(point)) {
-			return part.content.get();
-		}
-	}
-	return nullptr;
-}
-
 Media *GroupedMedia::lookupSpoilerTagMedia() const {
-	if (_parts.empty()) {
+	// Only Photo and Gif parts implement the spoiler tag methods, and they
+	// are the only kinds a Mode::Grid group holds. A Mode::Column group is
+	// built from Document parts, which would hit the base class Unexpected().
+	if (_parts.empty() || _mode == Mode::Column) {
 		return nullptr;
 	}
 	const auto media = _parts.front().content.get();
@@ -439,9 +436,7 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 		&& !IsSubGroupSelection(selection);
 	const auto inWebPage = (_parent->media() != this);
 	constexpr auto kSmall = Ui::BubbleCornerRounding::Small;
-	const auto rounding = IsHostedInstantViewMedia(_parent)
-		? Ui::BubbleRounding()
-		: inWebPage
+	const auto rounding = (inWebPage && !IsHostedInstantViewMedia(_parent))
 		? Ui::BubbleRounding{ kSmall, kSmall, kSmall, kSmall }
 		: adjustedBubbleRounding();
 	auto highlight = context.highlight.range;
@@ -449,23 +444,17 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 	auto fullRect = QRect();
 	const auto subpartHighlight = IsSubGroupSelection(highlight);
 
-	auto anyDeleted = false;
-	const auto &settings = AyuSettings::getInstance();
-	const auto perItemOpacityEnabled = settings.semiTransparentDeletedMessages();
+	const auto perItemOpacityEnabled = AyuSettings::getInstance()
+		.semiTransparentDeletedMessages();
 	if (!perItemOpacityEnabled) {
 		for (const auto &part : _parts) {
 			part.deletedAnimation.stop();
 		}
 	}
-	if (perItemOpacityEnabled) {
-		for (const auto &part : _parts) {
-			if (part.item->isDeleted()) {
-				anyDeleted = true;
-			}
-		}
-	}
 	const auto perItemDeletedOpacity = perItemOpacityEnabled
-		&& anyDeleted;
+		&& ranges::any_of(_parts, [](const Part &part) {
+			return part.item->isDeleted();
+		});
 	const auto elementDeletedOpacity = perItemDeletedOpacity
 		? _parent->deletedOpacity()
 		: 1.;
@@ -496,49 +485,44 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 		if (!part.cache.isNull()) {
 			wasCache = true;
 		}
-		if (perItemDeletedOpacity && part.item->isDeleted()) {
+		const auto savedOpacity = p.opacity();
+		const auto deleted = perItemDeletedOpacity && part.item->isDeleted();
+		if (deleted) {
 			if (part.item->wasDeletedAnimated()
 				&& !part.deletedAnimation.animating()) {
 				part.deletedAnimation.start(
 					[parent = _parent] {
-						if (!AyuSettings::getInstance().semiTransparentDeletedMessages()) {
+						if (!AyuSettings::getInstance()
+								.semiTransparentDeletedMessages()) {
 							return false;
 						}
 						parent->repaint();
 						return true;
 					},
 					1.,
-					0.7,
-					500,
+					kDeletedOpacity,
+					kDeletedAnimationDuration,
 					anim::easeOutCubic);
 				part.item->markDeletedAnimated();
 			}
-			const auto itemOpacity = part.deletedAnimation.value(0.7);
+			const auto itemOpacity = part.deletedAnimation.value(
+				kDeletedOpacity);
 			const auto adjustedOpacity = (elementDeletedOpacity > 0.)
 				? (itemOpacity / elementDeletedOpacity)
 				: 0.;
-			const auto savedOp = p.opacity();
-			p.setOpacity(savedOp * adjustedOpacity);
-			part.content->drawGrouped(
-				p,
-				partContext,
-				part.geometry.translated(0, groupPadding.top()),
-				part.sides,
-				applyRoundingSides(rounding, part.sides),
-				highlightOpacity,
-				&part.cacheKey,
-				&part.cache);
-			p.setOpacity(savedOp);
-		} else {
-			part.content->drawGrouped(
-				p,
-				partContext,
-				part.geometry.translated(0, groupPadding.top()),
-				part.sides,
-				applyRoundingSides(rounding, part.sides),
-				highlightOpacity,
-				&part.cacheKey,
-				&part.cache);
+			p.setOpacity(savedOpacity * adjustedOpacity);
+		}
+		part.content->drawGrouped(
+			p,
+			partContext,
+			part.geometry.translated(0, groupPadding.top()),
+			part.sides,
+			applyRoundingSides(rounding, part.sides),
+			highlightOpacity,
+			&part.cacheKey,
+			&part.cache);
+		if (deleted) {
+			p.setOpacity(savedOpacity);
 		}
 		if (!part.cache.isNull()) {
 			nowCache = true;
@@ -551,7 +535,7 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 		history()->owner().registerHeavyViewPart(_parent);
 	}
 
-	if (tagged) {
+	if (tagged && (_parent->context() != Context::MediaEditor)) {
 		tagged->drawSpoilerTag(p, fullRect, context, [&] {
 			return generateSpoilerTagBackground(fullRect);
 		});
@@ -563,7 +547,9 @@ void GroupedMedia::draw(Painter &p, const PaintContext &context) const {
 	if (_parent->media() == this && (!_parent->hasBubble() || isBubbleBottom())) {
 		auto fullRight = width();
 		auto fullBottom = height();
-		if (needInfoDisplay() && !AyuFeatures::MessageShot::ignoreRender(AyuFeatures::MessageShot::RenderPart::Date)) {
+		if (needInfoDisplay()
+			&& !AyuFeatures::MessageShot::ignoreRender(
+				AyuFeatures::MessageShot::RenderPart::Date)) {
 			_parent->drawInfo(
 				p,
 				context,
@@ -1015,8 +1001,7 @@ bool GroupedMedia::computeNeedBubble() const {
 		return true;
 	}
 	if (const auto item = _parent->data()) {
-		if (item->repliesAreComments()
-			|| item->externalReply()
+		if (_parent->hasCommentsButton()
 			|| item->viaBot()
 			|| _parent->displayReply()
 			|| _parent->displayForwardedFrom()

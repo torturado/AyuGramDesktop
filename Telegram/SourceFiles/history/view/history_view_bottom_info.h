@@ -7,9 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "base/flags.h"
 #include "history/view/history_view_object.h"
 #include "ui/text/text.h"
-#include "base/flags.h"
 
 namespace Ui {
 struct ChatPaintContext;
@@ -32,7 +32,7 @@ struct TextState;
 class BottomInfo final : public Object {
 public:
 	struct Data {
-		enum class Flag : uint16 {
+		enum class Flag : uint32 {
 			Edited         = 0x001,
 			OutLayout      = 0x002,
 			Sending        = 0x004,
@@ -46,8 +46,10 @@ public:
 			Silent         = 0x400,
 			EditedPrimary  = 0x800,
 			Ephemeral      = 0x1000,
-			AyuDeleted     = 0x2000,
-			AyuBurnt       = 0x4000,
+			Updated        = 0x2000,
+			FullDate       = 0x4000,
+			AyuDeleted     = 0x8000,
+			AyuBurnt       = 0x10000,
 			//Unread, // We don't want to pass and update it in Date for now.
 		};
 		friend inline constexpr bool is_flag_type(Flag) { return true; };
@@ -83,6 +85,7 @@ public:
 		int outerWidth,
 		bool unread,
 		bool inverted,
+		bool leftToRight,
 		const PaintContext &context) const;
 
 	[[nodiscard]] auto takeEffectAnimation()
@@ -99,6 +102,7 @@ private:
 	void layoutDateText();
 	void layoutViewsText();
 	void layoutRepliesText();
+	void layoutForwardsText();
 	void layoutEffectText();
 
 	[[nodiscard]] int countEffectMaxWidth() const;
@@ -126,6 +130,7 @@ private:
 	Ui::Text::String _authorEditedDate;
 	Ui::Text::String _views;
 	Ui::Text::String _replies;
+	Ui::Text::String _forwards;
 	std::unique_ptr<Effect> _effect;
 	mutable ClickHandlerPtr _replayLink;
 	int _effectMaxWidth = 0;

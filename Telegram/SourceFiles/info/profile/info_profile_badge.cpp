@@ -7,20 +7,21 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_badge.h"
 
+#include "data/stickers/data_custom_emoji.h"
 #include "data/data_changes.h"
 #include "data/data_emoji_statuses.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
-#include "data/stickers/data_custom_emoji.h"
-#include "info/profile/info_profile_values.h"
 #include "info/profile/info_profile_emoji_status_panel.h"
+#include "info/profile/info_profile_values.h"
 #include "lang/lang_keys.h"
+#include "main/main_session.h"
+#include "ui/text/text_custom_emoji.h"
 #include "ui/widgets/buttons.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
-#include "ui/text/text_custom_emoji.h"
-#include "main/main_session.h"
+
 #include "styles/style_info.h"
 
 // AyuGram includes
@@ -219,18 +220,23 @@ void Badge::setContent(Content content) {
 	} break;
 	case BadgeType::Extera:
 	case BadgeType::ExteraSupporter: {
-		const auto icon = (_content.badge == BadgeType::Extera
-							   ? &st::infoExteraOfficialBadge
-							   : &st::infoExteraSupporterBadge);
+		const auto icon = (_content.badge == BadgeType::Extera)
+			? &st::infoExteraOfficialBadge
+			: &st::infoExteraSupporterBadge;
 		const auto skip = st::infoVerifiedCheckPosition.x();
 		_view->resize(
 			icon->width() + skip,
 			icon->height());
 		_view->paintRequest(
-		) | rpl::on_next([=, check = _view.data()]{
-			Painter p(check);
+		) | rpl::on_next([=, check = _view.data()] {
+			auto p = Painter(check);
 			if (_overrideSt) {
-				icon->paint(p, skip, 0, check->width(), _overrideSt->premiumFg->c);
+				icon->paint(
+					p,
+					skip,
+					0,
+					check->width(),
+					_overrideSt->premiumFg->c);
 			} else {
 				icon->paint(p, skip, 0, check->width());
 			}
@@ -306,7 +312,7 @@ rpl::producer<Badge::Content> BadgeContentForPeer(not_null<PeerData*> peer) {
 	const auto statusOnlyForPremium = peer->isUser();
 	return rpl::combine(
 		BadgeValue(peer),
-		EmojiStatusIdValue(peer)
+		ShownEmojiStatusIdValue(peer)
 	) | rpl::map([=](BadgeType badge, EmojiStatusId emojiStatusId) {
 		if (emojiStatusId.collectible && (badge == BadgeType::Verified)) {
 			return Badge::Content{ BadgeType::Premium, emojiStatusId };

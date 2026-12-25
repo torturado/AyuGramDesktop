@@ -8,34 +8,35 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/themes/window_themes_cloud_list.h"
 
 #include "base/call_delayed.h"
-#include "ui/emoji_config.h"
-#include "window/themes/window_themes_embedded.h"
-#include "window/themes/window_theme_editor_box.h"
-#include "window/themes/window_themes_chat.h"
-#include "window/themes/window_theme.h"
-#include "window/window_session_controller.h"
-#include "window/window_controller.h"
+#include "core/application.h"
 #include "data/data_cloud_themes.h"
-#include "data/data_file_origin.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
+#include "data/data_file_origin.h"
 #include "data/data_session.h"
-#include "ui/chat/chat_theme.h"
-#include "ui/image/image_prepare.h"
-#include "ui/rect.h"
-#include "ui/widgets/popup_menu.h"
-#include "ui/toast/toast.h"
-#include "ui/style/style_palette_colorizer.h"
-#include "ui/boxes/confirm_box.h"
-#include "ui/painter.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
-#include "core/application.h"
-#include "styles/style_settings.h"
-#include "styles/style_window.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/chat/chat_theme.h"
+#include "ui/image/image_prepare.h"
+#include "ui/style/style_palette_colorizer.h"
+#include "ui/toast/toast.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/emoji_config.h"
+#include "ui/painter.h"
+#include "ui/rect.h"
+#include "window/themes/window_theme.h"
+#include "window/themes/window_theme_editor_box.h"
+#include "window/themes/window_themes_chat.h"
+#include "window/themes/window_themes_embedded.h"
+#include "window/window_controller.h"
+#include "window/window_session_controller.h"
+
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h"
+#include "styles/style_settings.h"
+#include "styles/style_window.h"
 
 #include <QtGui/QGuiApplication>
 #include <QtGui/QClipboard>
@@ -352,7 +353,7 @@ void CloudListCheck::paintNotSupported(
 		int left,
 		int top,
 		int outerWidth) {
-	PainterHighQualityEnabler hq(p);
+	auto hq = PainterHighQualityEnabler(p);
 	p.setPen(Qt::NoPen);
 	p.setBrush(st::settingsThemeNotSupportedBg);
 
@@ -385,7 +386,7 @@ void CloudListCheck::paintWithColors(
 		received.height());
 	const auto radius = st::settingsThemeBubbleRadius;
 
-	PainterHighQualityEnabler hq(p);
+	auto hq = PainterHighQualityEnabler(p);
 	p.setPen(Qt::NoPen);
 
 	p.setBrush(_colors->received);
@@ -541,6 +542,12 @@ std::vector<Data::CloudTheme> CloudList::collectAll() const {
 	const auto &object = Background()->themeObject();
 	const auto isDefault = IsEmbeddedTheme(object.pathAbsolute);
 	auto result = _window->session().data().cloudThemes().list();
+	if (AyuFeatures::MessageShot::isChoosingTheme()) {
+		result.erase(ranges::remove_if(result, [](const auto &theme) {
+			return !theme.documentId;
+		}), end(result));
+		return result;
+	}
 	if (!isDefault) {
 		const auto i = ranges::find(
 			result,
@@ -589,8 +596,10 @@ bool CloudList::applyChangesFrom(std::vector<Data::CloudTheme> &&list) {
 	_group->setValue(groupValueForId(appliedElementId()));
 
 	if (AyuFeatures::MessageShot::isChoosingTheme()) {
-		if (const auto selected = AyuFeatures::MessageShot::getSelectedFromCustom()) {
-			_group->setValue(groupValueForId(selected.value().id));
+		const auto selected
+			= AyuFeatures::MessageShot::getSelectedFromCustom();
+		if (selected) {
+			_group->setValue(groupValueForId(selected->id));
 		}
 	}
 	return changed;
@@ -746,7 +755,7 @@ void CloudList::refreshColors(Element &element) {
 		|| ((element.id() == currentId)
 			&& (!document || !document->isTheme()))) {
 		element.check->setColors(ColorsFromCurrentTheme());
-	} else if (document) {
+	} else if (document && document->size <= kThemeFileSizeLimit) {
 		element.media = document ? document->createMediaView() : nullptr;
 		document->save(
 			Data::FileOriginTheme(theme.id, theme.accessHash),

@@ -24,6 +24,10 @@ class PhotoMedia;
 } // namespace Data
 
 namespace Media {
+struct VideoQuality;
+} // namespace Media
+
+namespace Media {
 namespace View {
 class PlaybackProgress;
 } // namespace View
@@ -31,6 +35,7 @@ class PlaybackProgress;
 
 namespace Media {
 namespace Streaming {
+class Document;
 class Instance;
 struct Update;
 struct Information;
@@ -43,6 +48,7 @@ namespace HistoryView {
 class Photo;
 class Reply;
 class TranscribeButton;
+class VideoMessageSeek;
 
 using TtlRoundPaintCallback = Fn<void(
 	QPainter&,
@@ -128,9 +134,21 @@ public:
 	bool enforceBubbleWidth() const override;
 	int bubbleWidthLimit() const override;
 
-	[[nodiscard]] static bool CanPlayInline(not_null<DocumentData*> document);
+	[[nodiscard]] static DocumentData *ChooseInlineQuality(
+		not_null<DocumentData*> document,
+		HistoryItem *context,
+		int maxArea,
+		::Media::VideoQuality request);
 
 private:
+	enum class Action : uchar {
+		None, // Sending without upload or waiting for album.
+		Open,
+		Cancel,
+		Download,
+		Streaming, // No center icon, click opens player.
+	};
+
 	struct Streamed;
 
 	void validateVideoThumbnail() const;
@@ -147,10 +165,11 @@ private:
 	void dataMediaCreated() const;
 
 	[[nodiscard]] bool autoplayEnabled() const;
+	[[nodiscard]] bool autoplayEligible(bool fullFeatured) const;
 	[[nodiscard]] bool autoplayUnderCursor() const;
-	[[nodiscard]] bool underCursor() const;
-	[[nodiscard]] int maxInlineArea() const;
+	[[nodiscard]] bool underCursor(bool fullFeatured) const;
 	[[nodiscard]] bool canPlayInline() const;
+	[[nodiscard]] float64 revealedProgress() const;
 
 	void playAnimation(bool autoplay) override;
 	QSize countOptimalSize() override;
@@ -160,7 +179,12 @@ private:
 	Streamed *activeOwnStreamed() const;
 	::Media::Streaming::Instance *activeCurrentStreamed() const;
 	::Media::View::PlaybackProgress *videoPlayback() const;
-	bool isRoundSeekable() const;
+	[[nodiscard]] bool isRoundSeekable() const;
+	[[nodiscard]] bool roundSeekShown() const;
+	[[nodiscard]] QRect roundThumbRect() const;
+	void captureRoundSeekFrame() const;
+	void startRoundSeeking();
+	void updateRoundSeeking(QRect rthumb, QPoint point);
 
 	void createStreamedPlayer();
 	void checkStreamedIsStarted() const;
@@ -231,7 +255,9 @@ private:
 		QPoint point,
 		StateRequest request,
 		QPoint position) const;
-	[[nodiscard]] ClickHandlerPtr currentVideoLink() const;
+	[[nodiscard]] Action currentAction(bool fullFeatured) const;
+	[[nodiscard]] ClickHandlerPtr currentVideoLink(bool fullFeatured) const;
+	[[nodiscard]] bool ttlRoundDownload() const;
 
 	void togglePollingStory(bool enabled) const;
 
@@ -241,6 +267,7 @@ private:
 	PhotoData *_videoCover = nullptr;
 	const FullStoryId _storyId;
 	std::unique_ptr<Streamed> _streamed;
+	std::shared_ptr<::Media::Streaming::Document> _failedStream;
 	const std::unique_ptr<MediaSpoiler> _spoiler;
 	mutable std::unique_ptr<MediaSpoilerTag> _spoilerTag;
 	mutable std::unique_ptr<TranscribeButton> _transcribe;
@@ -249,7 +276,7 @@ private:
 	mutable std::unique_ptr<Image> _videoThumbnailFrame;
 	QString _downloadSize;
 	struct {
-		Ui::Text::String text;
+		Ui::Text::String text = { 1 };
 		bool onTop = false;
 		int topAdded = 0;
 	} _ephemeral;
@@ -257,9 +284,10 @@ private:
 	mutable QImage _roundingMask;
 	mutable crl::time _videoPosition = 0;
 	std::shared_ptr<VoiceSeekClickHandler> _seekl;
-	mutable Ui::Animations::Simple _seekAnimation;
-	float64 _seekingCurrent = 0.;
+	std::unique_ptr<VideoMessageSeek> _roundSeek;
+	crl::time _seekPreviewTime = 0;
 	QPoint _seekPressPoint;
+	mutable QPoint _seekStatePoint;
 	mutable QImage _seekLastFrame;
 	mutable TimeId _videoTimestamp = 0;
 	mutable std::optional<Ui::BubbleRounding> _thumbCacheRounding;
@@ -269,7 +297,9 @@ private:
 	mutable bool _purchasedPriceTag : 1 = false;
 	mutable bool _seeking : 1 = false;
 	mutable bool _smallGroupPart : 1 = false;
+	bool _inlineOverCap : 1 = false;
 	const bool _sensitiveSpoiler : 1 = false;
+	const bool _ttlCover : 1 = false;
 	const bool _hasVideoCover : 1 = false;
 
 };
